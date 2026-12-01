@@ -3,6 +3,7 @@
 //  отображение душ и существ, перенос построек, прыжок во времени.
 // =====================================================================
 import { world, system, BlockPermutation, ItemStack } from "@minecraft/server";
+import { BUILT } from "./grid.js";
 import { Z, T, W, H, D, I, XYZ, inside, get, set, fromReal, TO_REAL, rebuildTop, makeCommands, makeSyllables, surfaceY, standable, DAY, setSize, CMD_DEFS, NSYM, growTree, isLight } from "./grid.js";
 import { M, Soul, hooks, chronicle, look, archive, headOf, bodyOf, randomGenes, GOD_ID, GOD_LOOK } from "./soul.js";
 import { worldStep } from "./sim.js";
@@ -65,7 +66,9 @@ function initTick() {
       }
       let id;
       try { id = d.getBlock({ x: it.origin.x + it.x, y: it.origin.y + y, z: it.origin.z + z })?.typeId; } catch { }
-      it.cells[idx(it.x, y, z)] = id ? fromReal(id) : T.FIXED;
+      const ct = id ? fromReal(id) : T.FIXED;
+      it.cells[idx(it.x, y, z)] = ct;
+      if (BUILT.has(ct) && !RT.noProtScan) Z.prot.add(`${it.origin.x + it.x},${it.origin.y + y},${it.origin.z + z}`);
     }
     it.x++;
   }
@@ -503,7 +506,7 @@ export function resetWorld() {
   for (const k of Object.keys(M)) if (!["souls"].includes(k)) delete M[k];
   M.souls.clear();
   Object.assign(M, { nextId: 1, year: 0, births: 0, maxGen: 1, deaths: {}, chronicle: [], firsts: {}, cmds: [], syl: [], lang: [], flags: {}, events: [], people: {}, hist: [], trade: {} });
-  Object.assign(Z, { ready: false, cells: null, top: null, origin: null, crops: new Map(), bushes: new Map(), saplings: new Map(), torches: new Set(), texts: new Map(), fires: new Map(), dirty: new Set(), beasts: [], shades: [], nextCre: 1, step: 0 });
+  Object.assign(Z, { prot: new Set(), ready: false, cells: null, top: null, origin: null, crops: new Map(), bushes: new Map(), saplings: new Map(), torches: new Set(), texts: new Map(), fires: new Map(), dirty: new Set(), beasts: [], shades: [], nextCre: 1, step: 0 });
   Store.UI.speed = 1;
   // память жены в пакете «Разум жены» тоже стирается
   system.run(() => { try { dim().runCommand("scriptevent fl:reset all"); } catch { } });

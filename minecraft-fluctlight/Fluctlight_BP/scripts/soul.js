@@ -5,6 +5,7 @@
 import * as NN from "./nn.js";
 import { randomGenome, childGenome, express, genomeFromTraits } from "./genome.js";
 import { rel as relOf, bump, decay as relDecay, witnessAffair } from "./relations.js";
+import { isProt } from "./grid.js";
 import { YEAR, Z, T, TN, W, D, get, set, solid, lit, sheltered, isNight, I, inside, standable, surfaceY, exposed, nearType, KINDS, CMD_DEFS, NSYM, creatureMove, XYZ } from "./grid.js";
 
 // Общее состояние мира душ (сохраняется)
@@ -443,6 +444,7 @@ function decide(s, sens, souls, byId, near, threat) {
   if (!beast || child) b[SK.HUNT] = NO;
   if (!canCraftAny(s)) b[SK.CRAFT] = NO;
   if (child || (home && (s.homeQ ?? 0) >= 0.95)) b[SK.BUILD] = NO;
+  if (s.wife && night) b[SK.SLEEP] += 2.5 + 3 * s.fatigue; // жена ночью ложится спать
   if (s.fatigue < 0.3 && !night) b[SK.SLEEP] = NO;
   if (!threat) { b[SK.FIGHT] = NO; b[SK.FLEE] = NO; }
   if (!Z.gods.length) b[SK.FOLLOW] = NO;
@@ -460,7 +462,7 @@ function decide(s, sens, souls, byId, near, threat) {
   s.task = { k: tr.aM, t: 0, done: false };
   if (child && near.length && Math.random() < 0.3) { const adult = near.find((o) => !o.isChild() && o.lastR > 0); if (adult) NN.imitate(s.brain, tr, adult.lastA, 0.02 * (0.3 + g.att + g.soc)); }
   // голос — тоже решение мозга
-  if (tr.aS > 0) speak(s, tr.aS - 1, souls);
+  if (tr.aS > 0 && !s.wife) speak(s, tr.aS - 1, souls); // жена говорит словами, а не звуками
   else {
     if (s.said.length && s.said[s.said.length - 1] !== -1) s.said.push(-1);
     if (s.utt.length) { if (hooks.onUtter) hooks.onUtter(s, s.utt); s.utt = []; }
@@ -607,6 +609,7 @@ function breakFront(s, fx, fy, fz) {
   if (t === T.AIR || t === T.WATER) { ty = fy + 1; t = get(fx, ty, fz); }
   if (t === T.AIR || t === T.WATER) { ty = fy - 1; t = get(fx, ty, fz); }
   if (t === T.AIR || t === T.WATER || t === T.FIXED || !inside(tx, ty, tz)) return;
+  if (isProt(tx, ty, tz)) { s.th = "Это построил Вождь. Трогать нельзя."; if (s.task) s.task.done = true; return; }
   const i = I(tx, ty, tz);
   const tool = s.inv.iron_sword ? 1 : s.inv.stone_tool ? 2 : 0;
   let need = HARD[t] || 3;
@@ -1231,7 +1234,7 @@ function runSkill(s, task, souls, byId) {
       const want = task.k === SK.CHOP ? (t) => t === T.LOG : (t) => t === T.STONE || t === T.COBBLE || (s.inv.stone_tool && (t === T.COAL || t === T.IRON));
       if (!task.goal || !want(get(...task.goal))) {
         if ((task.got || 0) >= 4) { task.done = true; return; }
-        task.goal = nearestCell(s, (t, x, y, z) => want(t) && y >= s.y - 1 && y <= s.y + 1 && exposedCell(x, y, z), 18);
+        task.goal = nearestCell(s, (t, x, y, z) => want(t) && !isProt(x, y, z) && y >= s.y - 1 && y <= s.y + 1 && exposedCell(x, y, z), 18);
         task.path = null;
         if (!task.goal) { task.done = true; task.fail = true; return; }
       }

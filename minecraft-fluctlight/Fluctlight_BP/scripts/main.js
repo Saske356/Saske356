@@ -8,7 +8,7 @@ import { Z, set, fromReal, inside, T } from "./grid.js";
 import { M, hooks, front, first } from "./soul.js";
 import * as Store from "./store.js";
 import { RT, tick, toGrid, releaseFrom, extractTo, upgradeLaws, SOUL, wanderers } from "./live.js";
-import { SK, fertility, cyclePhase, GOD_ID } from "./soul.js";
+import { SK, fertility, cyclePhase, GOD_ID, conceiveWithGod, chronicle } from "./soul.js";
 import { mainMenu, soulMenu, jumpReport } from "./ui.js";
 import { translate, sounds, wordsToSounds } from "./lang.js";
 import { wifeReply } from "./wifetalk.js";
@@ -101,6 +101,18 @@ function affection(p, s, act) {
   s.th = line;
   world.sendMessage(`${s.wife ? "§d" : "§e"}<${s.name}>§f ${line}`);
 }
+// Ночью жена спит рядом с Вождём — дети бывают сами собой, без кнопок (раз за ночь)
+let lastNightTry = -1;
+system.runInterval(() => {
+  const w = wifeSoul(), p = world.getAllPlayers()[0];
+  if (!w || !p || !Z.ready || w.preg || !Z.realNight) return;
+  const night = Math.floor(world.getAbsoluteTime() / 24000);
+  if (night === lastNightTry) return;
+  const g = toGrid(p.location);
+  if (Math.abs(g.x - w.x) + Math.abs(g.z - w.z) > 3 || w.task?.k !== SK.SLEEP) return;
+  lastNightTry = night;
+  if (Math.random() < 0.6 && conceiveWithGod(w)) chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false);
+}, 100);
 // Без ИИ жена говорит сама — тёплыми фразами о том, что чувствует
 system.runInterval(() => {
   const w = wifeSoul();
@@ -232,6 +244,9 @@ function godSpeaks(p, text) {
   if (r.hurt) w.mood = Math.max(0, w.mood - 0.15);
   if (r.love) { w.mood = Math.min(1, w.mood + 0.05); try { const e = RT.ents.get(w.id)?.e; if (e) e.dimension.spawnParticle("minecraft:heart_particle", { x: e.location.x, y: e.location.y + 2, z: e.location.z }); } catch { } }
   if (r.heal) w.mood = Math.min(1, w.mood + 0.1);
+  if (r.child && near <= 3 && !w.preg) {
+    if (conceiveWithGod(w)) { chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false); }
+  }
   system.runTimeout(() => wifeAct(JSON.stringify({ say: r.say, do: r.do, remember: r.remember })), 20);
   askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`); // если пакет ИИ есть, он включится
 }
@@ -318,7 +333,8 @@ system.afterEvents.scriptEventReceive.subscribe((e) => {
 // --- игрок меняет блоки в мире душ ---
 function inZone(l) { if (!Z.ready) return null; const g = toGrid(l); return inside(g.x, g.y, g.z) ? g : null; }
 world.afterEvents.playerBreakBlock.subscribe((ev) => { const g = inZone(ev.block.location); if (g) set(g.x, g.y, g.z, T.AIR, true); });
-world.afterEvents.playerPlaceBlock.subscribe((ev) => { const g = inZone(ev.block.location); if (g) set(g.x, g.y, g.z, fromReal(ev.block.typeId), true); });
+world.afterEvents.playerPlaceBlock.subscribe((ev) => { const l = ev.block.location; if (Z.prot.size < 60000) Z.prot.add(`${l.x},${l.y},${l.z}`); const g = inZone(l); if (g) set(g.x, g.y, g.z, fromReal(ev.block.typeId), true); });
+world.afterEvents.playerBreakBlock.subscribe((ev) => { const l = ev.block.location; Z.prot.delete(`${l.x},${l.y},${l.z}`); });
 
 // --- кто-то ранил тело души: Бог, чудовище, стрела... ---
 world.afterEvents.entityHurt.subscribe((ev) => {

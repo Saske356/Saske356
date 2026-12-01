@@ -2,7 +2,7 @@
 import { world } from "@minecraft/server";
 import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { Z, W, D, T, CMD_DEFS, KINDS, inside, get, set, surfaceY, standable } from "./grid.js";
-import { hooks, M, ITEM_RU, DRIVE_RU, describe, habits, role, archive, conceiveWithGod, chronicle, GOD_ID } from "./soul.js";
+import { hooks, M, ITEM_RU, DRIVE_RU, describe, habits, role, archive, conceiveWithGod, chronicle, GOD_ID, cyclePhase, fertility } from "./soul.js";
 import { dictionary, sounds, translate } from "./lang.js";
 import * as Store from "./store.js";
 import { RT, startInit, startJump, stopJump, toGrid, founderAt, extractTo, dimension, removeSoul, resetWorld } from "./live.js";
@@ -166,6 +166,10 @@ export async function soulMenu(p, s) {
       if (Math.abs(g.x - s.x) + Math.abs(g.z - s.z) > 3) { p.sendMessage("§7Подойди к ней ближе."); return; }
       if (s.preg) { p.sendMessage(`§7${s.name} уже ждёт ребёнка.`); return; }
       if (conceiveWithGod(s)) { chronicle(`${s.name}, жена Вождя, ждёт наследника.`, true); p.sendMessage(`§6${s.name} ждёт ребёнка.`); }
+      else {
+        const left = Math.max(5, Math.round(((0.4 - cyclePhase(s) + 1) % 1) * 100 / Math.max(1, Store.UI.speed || 1)));
+        p.sendMessage(s.age > 44 + (s.ge.fert ?? 1) * 6 ? `§7${s.name} уже не может иметь детей.` : fertility(s) > 0 ? "§7В этот раз не получилось. Попробуй ещё раз." : `§7Сейчас не её дни. Попробуй примерно через ${left} сек.`);
+      }
       return;
     }
     case "upd": return soulMenu(p, s);

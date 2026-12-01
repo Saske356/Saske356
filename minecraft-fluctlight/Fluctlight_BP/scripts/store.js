@@ -4,7 +4,7 @@
 // =====================================================================
 import { world } from "@minecraft/server";
 import * as NN from "./nn.js";
-import { Z, W, D, H, setSize, packCells, unpackCells, rebuildTop, T } from "./grid.js";
+import { Z, W, D, H, setSize, packCells, unpackCells, rebuildTop, T, BUILT } from "./grid.js";
 import { M, Soul, archive } from "./soul.js";
 
 export const FORMAT = 4;
@@ -90,7 +90,7 @@ export function saveAll() {
     counts.souls = putChunks("fl3:souls:", JSON.stringify([...M.souls.values()].map(soulToData)), counts.souls);
     counts.aux = putChunks("fl3:aux:", JSON.stringify({
       crops: [...Z.crops], bushes: [...Z.bushes], saplings: [...Z.saplings], texts: [...Z.texts], dirty: [...Z.dirty].slice(0, 20000),
-      beasts: Z.beasts, shades: Z.shades, nextCre: Z.nextCre, step: Z.step,
+      beasts: Z.beasts, shades: Z.shades, nextCre: Z.nextCre, step: Z.step, prot: [...Z.prot].slice(0, 60000),
     }), counts.aux);
     counts.people = putChunks("fl4:people:", JSON.stringify({ people: M.people, hist: M.hist, trade: M.trade }), counts.people);
     const meta = {
@@ -126,6 +126,10 @@ export function loadAll() {
   Z.texts = new Map(aux.texts || []);
   Z.dirty = new Set(aux.dirty || []); Z.beasts = (aux.beasts || []).map((b) => ({ kind: 0, ...b })); Z.shades = aux.shades || [];
   Z.nextCre = aux.nextCre || 1; Z.step = aux.step || 0;
+  Z.prot = new Set(aux.prot || []);
+  if (!aux.prot) { // мир из старой версии: всё построенное руками — под защитой
+    for (let i = 0; i < Z.cells.length; i++) if (BUILT.has(Z.cells[i])) { const x = i % w, y = Math.floor(i / (w * d)), z = Math.floor(i / w) % d; Z.prot.add(`${Z.origin.x + x},${Z.origin.y + y},${Z.origin.z + z}`); }
+  }
   Z.torches = new Set();
   for (let i = 0; i < Z.cells.length; i++) if (Z.cells[i] === T.TORCH) Z.torches.add(i);
   try { const pp = JSON.parse(getChunks("fl4:people:", counts.people) || "{}"); M.people = pp.people || {}; M.hist = pp.hist || []; M.trade = pp.trade || {}; } catch { }

@@ -18,6 +18,7 @@ export const NIGHT_FROM = 150;
 export const Z = {
   ready: false, cells: null, top: null, origin: null,
   crops: new Map(), bushes: new Map(), saplings: new Map(), torches: new Set(), texts: new Map(), fires: new Map(),
+  prot: new Set(), // постройки Вождя: «x,y,z» в мире — люди их не ломают
   dirty: new Set(), beasts: [], shades: [], gods: [], mobs: [], prey: [], nextCre: 1, step: 0, realNight: null,
 };
 
@@ -92,6 +93,9 @@ export function surfaceY(x, z) { return Z.top[z * W + x] + 1; }
 // ---------------------------------------------------------------------
 //  Связь с настоящим Minecraft
 // ---------------------------------------------------------------------
+export const BUILT = new Set([T.PLANKS, T.COBBLE, T.GLASS, T.DOOR, T.BED, T.FURNACE, T.LECTERN, T.TORCH]); // то, что строят руками
+export const protKey = (x, y, z) => `${Z.origin.x + x},${Z.origin.y + y},${Z.origin.z + z}`;
+export const isProt = (x, y, z) => Z.prot.has(protKey(x, y, z));
 export function fromReal(id) {
   if (!id) return T.FIXED;
   const n = id.replace("minecraft:", "");
