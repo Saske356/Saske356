@@ -550,7 +550,7 @@ function move(s) {
   else if (solid(get(nx, ny, nz)) && !solid(get(nx, ny + 1, nz)) && !solid(get(nx, ny + 2, nz)) && !solid(get(s.x, s.y + 2, s.z))) ty = ny + 1;
   if (ty === null || !inside(nx, ty, nz)) return;
   let fall = 0;
-  while (ty > 0 && !solid(get(nx, ty - 1, nz)) && get(nx, ty - 1, nz) !== T.WATER && fall < 20) { ty--; fall++; }
+  while (ty > 0 && !solid(get(nx, ty - 1, nz)) && get(nx, ty, nz) !== T.WATER && fall < 20) { ty--; fall++; }
   s.x = nx; s.y = ty; s.z = nz;
   if (fall > 3 && get(nx, ty, nz) !== T.WATER) s.hurt((fall - 3) * 2, null, "fall");
   // как в Minecraft: проходя сквозь спелый куст, ягоды сами собираются
@@ -1017,7 +1017,7 @@ function findPath(s, goal, R = 22, budget = 2500) {
         if (!inside(nx, ny, nz)) continue;
         const f = get(nx, ny, nz), h = get(nx, ny + 1, nz), below = get(nx, ny - 1, nz);
         if (solid(f) || solid(h) || f === T.FIRE || f === T.LAVA) continue;
-        if (!solid(below) && below !== T.WATER && f !== T.WATER) continue;
+        if (!solid(below) && f !== T.WATER) continue; // по воде не ходят — только плывут в ней
         if (dy === 1 && solid(get(x, y + 2, z))) continue;
         const k = key(nx, ny, nz);
         if (prev.has(k)) break;

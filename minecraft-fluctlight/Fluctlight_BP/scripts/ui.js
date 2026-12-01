@@ -2,10 +2,10 @@
 import { world } from "@minecraft/server";
 import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { Z, W, D, T, CMD_DEFS, KINDS, inside, get, set, surfaceY, standable } from "./grid.js";
-import { M, ITEM_RU, DRIVE_RU, describe, habits, role, archive, conceiveWithGod, chronicle, GOD_ID } from "./soul.js";
-import { dictionary, sounds } from "./lang.js";
+import { hooks, M, ITEM_RU, DRIVE_RU, describe, habits, role, archive, conceiveWithGod, chronicle, GOD_ID } from "./soul.js";
+import { dictionary, sounds, translate } from "./lang.js";
 import * as Store from "./store.js";
-import { RT, startInit, startJump, stopJump, toGrid, founderAt, extractTo, dimension } from "./live.js";
+import { RT, startInit, startJump, stopJump, toGrid, founderAt, extractTo, dimension, removeSoul } from "./live.js";
 
 const fl = Math.floor;
 const bar = (v, n = 10) => { const k = Math.max(0, Math.min(n, Math.round(v * n))); return "§a" + "■".repeat(k) + "§8" + "■".repeat(n - k) + "§r"; };
@@ -264,7 +264,6 @@ async function langMenu(p) {
 }
 
 async function libraryMenu(p) {
-  const { translate } = await import("./lang.js");
   const books = [...Z.texts.values()];
   const body = books.length
     ? books.map((b) => `§8${b.y} г., ${b.by}:§r «${sounds(b.sym)}»\n   §7перевод: ${translate(b.sym) || "непонятно"}`).join("\n")
@@ -315,7 +314,6 @@ export async function jumpReport(j) {
 // ---------------------------------------------------------------------
 async function toBank(p, s) {
   Store.bankPut(s);
-  const { removeSoul } = await import("./live.js");
   removeSoul(s, `${s.name} исчез из мира — его разум убран в Банк душ.`);
   p.sendMessage(`§dРазум ${s.name} в Банке душ.`);
 }
@@ -370,6 +368,7 @@ async function settingsMenu(p) {
     .button(`Генезис (первые 10 лет): ${M.flags.noGenesis ? "§cвыкл" : "§aвкл"}`)
     .button("Посадить человека здесь")
     .button("§dБиология и отношения")
+    .button("Проверить разум жены (ИИ)")
     .button("Назад"));
   if (!r) return;
   if (r.selection === 0) { Store.UI.showThoughts = !Store.UI.showThoughts; return settingsMenu(p); }
@@ -377,6 +376,7 @@ async function settingsMenu(p) {
   if (r.selection === 2) { M.flags.noGenesis = !M.flags.noGenesis; return settingsMenu(p); }
   if (r.selection === 3) { founderAt(p.location); return; }
   if (r.selection === 4) return bioMenu(p);
+  if (r.selection === 5) { return hooks.checkAI?.(p); }
   if (r.selection === 99) {
     const c = await show(p, new ActionFormData().title("Переселение").body("Мир душ будет создан заново вокруг тебя. Люди сохранят разум и память, но окажутся в незнакомом месте. Старые постройки останутся на прежнем месте.").button("§6Переселить").button("Отмена"));
     if (c?.selection === 0) startInit(p.location, { keepSouls: true, size: W });

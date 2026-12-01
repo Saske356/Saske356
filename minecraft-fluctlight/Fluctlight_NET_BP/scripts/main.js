@@ -8,11 +8,12 @@ import { world, system } from "@minecraft/server";
 import { http, HttpRequest, HttpRequestMethod, HttpHeader } from "@minecraft/server-net";
 import { variables } from "@minecraft/server-admin";
 import { PROMPT } from "./prompt.js";
+import { EMBED_KEY } from "./key.js";
 
 const v = (k, d) => { try { return variables.get(k) ?? d; } catch { return d; } };
 const BASE = () => v("llm_base_url", "https://api.groq.com/openai/v1");
 const MODEL = () => v("llm_model", "llama-3.3-70b-versatile");
-const KEY = () => v("groq_api_key", "");
+const KEY = () => v("groq_api_key", "") || EMBED_KEY;
 const CHIEF = () => v("chief_name", "Вождь");
 
 let mem = { history: [], facts: [] };
@@ -39,11 +40,31 @@ function describe(st) {
 }
 const traits = (st) => (st.tr || "55555555").split("").map((d, i) => `${TR[i]} ${d}`).join(", ");
 
+// Самопроверка при запуске: пакет загружен? ключ есть? интернет до модели есть?
+let checked = false;
+function selfCheck(tell) {
+  if (!KEY()) { tell("§c[Разум жены] Пакет загружен, но ключа нет."); return; }
+  const req = new HttpRequest(BASE() + "/models");
+  req.method = HttpRequestMethod.Get;
+  req.headers = [new HttpHeader("Authorization", "Bearer " + KEY())];
+  req.timeout = 15;
+  http.request(req).then((res) => {
+    if (res.status === 200) tell("§a[Разум жены] Подключён: связь с ИИ есть. Говори с ней.");
+    else if (res.status === 401) tell("§c[Разум жены] Ключ не подходит (401). Нужен новый ключ Groq.");
+    else tell(`§c[Разум жены] ИИ ответил ошибкой ${res.status}.`);
+  }).catch((e) => tell("§c[Разум жены] Сервер не может выйти в интернет: " + e));
+}
+system.runInterval(() => {
+  if (checked || !world.getAllPlayers().length) return;
+  checked = true;
+  selfCheck((t) => world.sendMessage(t));
+}, 100);
 let busy = false;
 system.afterEvents.scriptEventReceive.subscribe((e) => {
+  if (e.id === "fl:ping") { system.run(() => { try { world.getDimension("overworld").runCommand("scriptevent fl:pong " + (KEY() ? "key" : "nokey")); } catch { } }); selfCheck((t) => world.sendMessage(t)); return; }
   if (e.id !== "fl:ask" || busy) return;
   let q; try { q = JSON.parse(e.message); } catch { return; }
-  if (!KEY()) { world.sendMessage("§c[Разум жены] Нет ключа: добавь groq_api_key в config/default/variables.json на сервере."); return; }
+  if (!KEY()) { world.sendMessage("§c[Разум жены] Нет ключа."); return; }
   const st = parse(q.ctx || "");
   const sys = PROMPT.replaceAll("{name}", st.n || "жена").replaceAll("{chief}", CHIEF())
     .replace("{traits}", traits(st)).replace("{state}", describe(st)).replace("{facts}", mem.facts.slice(-20).join("; ") || "пока ничего");

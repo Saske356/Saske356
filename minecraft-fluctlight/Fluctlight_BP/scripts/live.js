@@ -324,6 +324,7 @@ function renderTick(stepFrac) {
     const s = M.souls.get(sid);
     if (!s || !r.e.isValid) continue;
     const to = toWorld(s.x, s.y, s.z);
+    if (get(s.x, s.y, s.z) === T.WATER) to.y -= 0.55; // в воде — плывёт, по грудь в воде
     if (to.x !== r.to.x || to.y !== r.to.y || to.z !== r.to.z) { r.from = curPos(r); r.to = to; r.k = 0; }
     r.k = Math.min(1, r.k + stepFrac);
     try { r.e.teleport(curPos(r), { rotation: { x: 0, y: YAW[s.dir] } }); } catch { }

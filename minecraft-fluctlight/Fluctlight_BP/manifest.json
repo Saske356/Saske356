@@ -4,15 +4,15 @@
     "name": "Флактлайт: Души с нуля (BP)",
     "description": "Искусственные разумы с нуля: нейросеть, эволюция, свой язык и тайные законы мира.",
     "uuid": "173c66bb-f3ac-419e-a8db-251a3b436357",
-    "version": [5, 2, 0],
+    "version": [5, 3, 0],
     "min_engine_version": [1, 21, 90]
   },
   "modules": [
-    { "type": "data", "uuid": "eaf74ab5-eec7-47c1-a926-326be8d8c6a0", "version": [5, 2, 0] },
-    { "type": "script", "language": "javascript", "uuid": "b123c261-b990-4adb-a5a8-c2b06391f2eb", "version": [5, 2, 0], "entry": "scripts/main.js" }
+    { "type": "data", "uuid": "eaf74ab5-eec7-47c1-a926-326be8d8c6a0", "version": [5, 3, 0] },
+    { "type": "script", "language": "javascript", "uuid": "b123c261-b990-4adb-a5a8-c2b06391f2eb", "version": [5, 3, 0], "entry": "scripts/main.js" }
   ],
   "dependencies": [
-    { "uuid": "a831ea30-4223-47a4-9522-7b27da2782ef", "version": [5, 2, 0] },
+    { "uuid": "a831ea30-4223-47a4-9522-7b27da2782ef", "version": [5, 3, 0] },
     { "module_name": "@minecraft/server", "version": "2.0.0" },
     { "module_name": "@minecraft/server-ui", "version": "2.0.0" }
   ]

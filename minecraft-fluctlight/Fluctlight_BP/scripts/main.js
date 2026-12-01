@@ -76,6 +76,55 @@ function wifeContext() {
   try { for (const t of e.getTags()) if (t.startsWith("flctx|")) e.removeTag(t); e.addTag(ctx); e.addTag("fl_wife"); } catch { }
 }
 const DO = { follow: SK.FOLLOW, come: SK.FOLLOW, eat: SK.EAT, sleep: SK.SLEEP, forage: SK.FORAGE, hunt: SK.HUNT, build: SK.BUILD, chop: SK.CHOP, mine: SK.MINE, craft: SK.CRAFT, farm: SK.FARM, explore: SK.EXPLORE, family: SK.SOCIAL, flee: SK.FLEE, fight: SK.FIGHT };
+// ---------------------------------------------------------------------
+//  Нежность: объятия, поцелуи, слова любви. С ИИ жена отвечает своими словами,
+//  без него — своими тёплыми фразами.
+// ---------------------------------------------------------------------
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const LOVE = {
+  hug: ["Обними меня крепче, любимый...", "Так тепло с тобой.", "Не отпускай меня, родной.", "Я так соскучилась по тебе."],
+  kiss: ["Милый...", "Ещё раз, любимый.", "Ты сегодня такой нежный.", "Ох... я покраснела."],
+  love: ["И я тебя люблю, родной. Больше всего на свете.", "Я твоя, любимый. Навсегда.", "Ты — всё, что у меня есть.", "Когда ты рядом, мне ничего не страшно."],
+  idle: ["Любимый, ты здесь... Хорошо.", "Посиди со мной немного, родной.", "Я думала о тебе весь день.", "Милый, ты не голоден?"],
+};
+const SITU = (w) => w.preg ? ["Малыш толкается, слышишь, любимый?", "Скоро нас будет больше, родной."] : w.hunger > 0.7 ? ["Любимый, я так хочу есть...", "Найдём что-нибудь поесть, милый?"] : Z.realNight ? ["Темно... Побудь рядом, родной.", "Пойдём домой, любимый, ночь."] : w.fatigue > 0.7 ? ["Я так устала, милый...", "Отдохнём вместе?"] : null;
+function affection(p, s, act) {
+  try { for (let i = 0; i < 3; i++) s && RT.ents.get(s.id)?.e && p.dimension.spawnParticle("minecraft:heart_particle", { x: RT.ents.get(s.id).e.location.x + (Math.random() - 0.5), y: RT.ents.get(s.id).e.location.y + 2, z: RT.ents.get(s.id).e.location.z + (Math.random() - 0.5) }); } catch { }
+  const what = { hug: "обнял тебя", kiss: "поцеловал тебя", love: "сказал тебе: «Я люблю тебя»" }[act];
+  s.rAcc += 0.5 * (s.ge.att ?? 0.5) + 0.3 * (s.ge.lib ?? 0.5);
+  s.mood = Math.min(1, s.mood + 0.05);
+  if (s.wife && M.flags.netSeen) { askWife(`(${M.god?.name || "Вождь"} ${what}.)`); return; }
+  if (!s.wife) bump(s, GOD_ID, { l: act === "love" ? 5 : 3, f: 1 });
+  const line = s.wife ? pick(LOVE[act]) : pick(rel(s, GOD_ID).l >= 50 ? LOVE[act] : ["Ой... это неожиданно.", "Ты чего?..", "Я не знаю, что сказать..."]);
+  s.th = line;
+  world.sendMessage(`${s.wife ? "§d" : "§e"}<${s.name}>§f ${line}`);
+}
+// Без ИИ жена говорит сама — тёплыми фразами о том, что чувствует
+system.runInterval(() => {
+  const w = wifeSoul();
+  if (!w || M.flags.netSeen || Math.random() > 0.35) return;
+  const p = world.getAllPlayers()[0];
+  if (!p) return;
+  const g = toGrid(p.location);
+  if (Math.abs(g.x - w.x) + Math.abs(g.z - w.z) > 8) return;
+  const line = pick(SITU(w) || LOVE.idle);
+  w.th = line;
+  world.sendMessage(`§d<${w.name}>§f ${line}`);
+}, 1800);
+// Проверка разума жены (ИИ): отвечает ли пакет «Разум жены (сервер)»
+let pongAt = -1;
+export function checkAI(p) {
+  pongAt = -1;
+  try { world.getDimension("overworld").runCommand("scriptevent fl:ping x"); } catch { }
+  system.runTimeout(() => {
+    if (pongAt >= 0) return;
+    (p || world).sendMessage("§e[Разум жены] Пакет ИИ не ответил. В одиночной игре это нормально: жена говорит встроенными словами. На сервере: включи в мире «Бета-API», а в config/default/permissions.json разреши \"@minecraft/server-net\".");
+  }, 100);
+}
+hooks.checkAI = checkAI;
+let autoChecked = false;
+system.runInterval(() => { if (!autoChecked && Z.ready && world.getAllPlayers().length) { autoChecked = true; system.runTimeout(() => checkAI(null), 200); } }, 100);
+
 // На своём сервере — спросить разум жены (пакет «Разум жены (сервер)»). Без него ничего не происходит.
 function askWife(heard) {
   const w = wifeSoul();
@@ -194,6 +243,7 @@ async function talkMenu(p, s) {
   add("Поговорить о...", "talk");
   const giftable = (t) => FLOWERS.includes(t.replace("minecraft:", "")) || /diamond|emerald|gold_ingot|amethyst|herbal_tea|beef|porkchop|chicken|mutton|bread|apple|berries|carrot|potato|salmon|cod/.test(t);
   if (held && giftable(held.typeId)) add(`Подарить: ${held.nameTag || held.typeId.replace("minecraft:", "").replace("fl:", "")}`, "gift");
+  if (s.wife || (!s.isChild() && !s.isInfant() && rel(s, GOD_ID).l >= 30)) { add("§dОбнять", "hug"); add("§dПоцеловать", "kiss"); add("§dСказать «Я люблю тебя»", "love"); }
   add("Иди за мной", "follow"); add("Жди здесь", "stay"); add("Иди спать", "sleep");
   add("Разум и действия", "mind");
   const res = await f.show(p).catch(() => null);
@@ -229,6 +279,8 @@ async function talkMenu(p, s) {
       s.th = act === "follow" ? "Иду." : act === "stay" ? "Хорошо, подожду здесь." : "Пойду отдохну.";
     } else s.th = r.r > 40 ? "Не указывай мне." : "Не сейчас.";
     world.sendMessage(`§e<${s.name}>§f ${s.th}`);
+  } else if (act === "hug" || act === "kiss" || act === "love") {
+    affection(p, s, act);
   } else if (act === "mind") soulMenu(p, s);
 }
 world.afterEvents.playerInteractWithEntity.subscribe((ev) => {
@@ -244,11 +296,10 @@ world.afterEvents.playerInteractWithBlock?.subscribe((ev) => {
 // Если версия игры не отдаёт чат скриптам — та же речь через /scriptevent fl:say текст
 system.afterEvents.scriptEventReceive.subscribe((e) => {
   if (e.id === "fl:wife") { wifeAct(e.message); return; }
+  if (e.id === "fl:pong") { pongAt = system.currentTick; M.flags.netSeen = true; return; }
   if (e.id !== "fl:say") return;
   const p = e.sourceEntity?.typeId === "minecraft:player" ? e.sourceEntity : world.getAllPlayers()[0];
-  if (!p || (lastSay.t === e.message && system.currentTick - lastSay.tick < 60)) return;
-  lastSay = { t: e.message, tick: system.currentTick };
-  godSpeaks(p, e.message);
+  if (p) godSpeaks(p, e.message); // повторы отсекает сама godSpeaks
 });
 
 // --- игрок меняет блоки в мире душ ---
