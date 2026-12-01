@@ -31,17 +31,17 @@ export async function mainMenu(p) {
     .body((M.flags.awaitSpouse ? "§6Время стоит. Посмотри на девушку и используй Кристалл, чтобы взять её в жёны.§r\n\n" : "") +
       (spouse ? `Жена Вождя: §6${spouse.name}§r. Наследников: ${[...M.souls.values()].filter((x) => x.par.includes(GOD_ID)).length}\n` : "") +
       `Год: §e${fl(M.year)}§r   Людей: §b${M.souls.size}§r   Поколений: §d${M.maxGen}§r\nМир: ${W}×${D}   Время: ${Store.UI.speed === 0 ? "§cпауза" : "×" + Store.UI.speed}`)
-    .button("Скорость времени").button("§5Прыжок во времени").button("§6Силы Бога").button("Люди")
+    .button("Скорость времени").button("§6Силы Бога").button("Люди")
     .button("Роды и родословная").button("Мир и открытия").button("Язык душ").button("Библиотека").button("Летопись")
     .button("Банк душ и коды").button("Настройки");
   const r = await show(p, f);
   if (!r) return;
-  [timeMenu, jumpMenu, godMenu, peopleMenu, familiesMenu, worldMenu, langMenu, libraryMenu, chronMenu, bankMenu, settingsMenu][r.selection]?.(p);
+  [timeMenu, godMenu, peopleMenu, familiesMenu, worldMenu, langMenu, libraryMenu, chronMenu, bankMenu, settingsMenu][r.selection]?.(p);
 }
 
 async function timeMenu(p) {
   const S = [0, 1, 5, 20, 100];
-  const f = new ActionFormData().title("§1Скорость времени").body("Год жизни души = одни сутки мира душ.");
+  const f = new ActionFormData().title("§1Скорость времени").body("Год жизни человека = одни сутки Minecraft (20 минут при ×1). Беременность — 9 месяцев (15 минут).");
   for (const s of S) f.button(s === 0 ? "§cПауза" : (s === Store.UI.speed ? "§2> " : "") + "×" + s);
   f.button(`Небо ускоряется: ${Store.UI.sky ? "§aда" : "§cнет"}`);
   const r = await show(p, f);
@@ -52,8 +52,8 @@ async function timeMenu(p) {
 
 async function jumpMenu(p) {
   const f = new ActionFormData().title("§5Прыжок во времени")
-    .body(`Мир проживёт годы за минуты по тем же законам. Каждый шаг каждой души считается полностью.\n\n§7Чем больше людей, тем дольше. Сейчас людей: ${M.souls.size}. 100 лет могут занять несколько минут.`);
-  const Y = [1, 10, 50, 100];
+    .body(`Мир проживёт годы за минуты по тем же законам. Год жизни людей — это сутки Minecraft.\n\n§7Чем больше людей, тем дольше. Сейчас людей: ${M.souls.size}. 10 лет могут занять несколько минут.`);
+  const Y = [1, 5, 10, 20];
   for (const y of Y) f.button(`${y} ${y === 1 ? "год" : "лет"}`);
   const r = await show(p, f);
   if (r) startJump(Y[r.selection], p);
@@ -290,7 +290,7 @@ function chart(rows, key, label) {
 export async function jumpReport(j) {
   const p = j.player;
   if (!p?.isValid) return;
-  const fromY = fl(j.from / 240), hist = M.hist.filter((h) => h.y >= fromY);
+  const fromY = fl(j.from / 2400), hist = M.hist.filter((h) => h.y >= fromY);
   const stepY = Math.max(1, Math.ceil(hist.length / 12));
   const rows = hist.filter((_, i) => i % stepY === 0 || i === hist.length - 1);
   const births = rows.map((r, i) => ({ y: r.y, v: i ? r.b - rows[i - 1].b : 0 }));
@@ -369,14 +369,13 @@ async function settingsMenu(p) {
     .button(`Речь душ в чате: ${Store.UI.chatSpeech ? "§aвкл" : "§cвыкл"}`)
     .button(`Генезис (первые 10 лет): ${M.flags.noGenesis ? "§cвыкл" : "§aвкл"}`)
     .button("Посадить человека здесь")
-    .button("§6Переселить людей сюда")
     .button("Назад"));
   if (!r) return;
   if (r.selection === 0) { Store.UI.showThoughts = !Store.UI.showThoughts; return settingsMenu(p); }
   if (r.selection === 1) { Store.UI.chatSpeech = !Store.UI.chatSpeech; return settingsMenu(p); }
   if (r.selection === 2) { M.flags.noGenesis = !M.flags.noGenesis; return settingsMenu(p); }
   if (r.selection === 3) { founderAt(p.location); return; }
-  if (r.selection === 4) {
+  if (r.selection === 99) {
     const c = await show(p, new ActionFormData().title("Переселение").body("Мир душ будет создан заново вокруг тебя. Люди сохранят разум и память, но окажутся в незнакомом месте. Старые постройки останутся на прежнем месте.").button("§6Переселить").button("Отмена"));
     if (c?.selection === 0) startInit(p.location, { keepSouls: true, size: W });
     return;

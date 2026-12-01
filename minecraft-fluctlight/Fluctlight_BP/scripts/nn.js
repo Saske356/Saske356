@@ -76,8 +76,10 @@ export function think(brain, sens, bias, temp) {
     const o = O2 + k * NU;
     let s = 0;
     for (let i = 0; i < NU; i++) s += w[o + i] * u[i];
-    s += (k < NM ? bias[k] : 0);
-    z[k] = s > 8 ? 8 : s < -8 ? -8 : s; // уверенность выбора ограничена — мозг не «каменеет»
+    // опыт сдвигает выбор в пределах ±3, врождённые склонности добавляются сверху
+    s = s > 3 ? 3 : s < -3 ? -3 : s;
+    z[k] = s + (k < NM ? bias[k] : 0);
+    if (k < NM && bias[k] <= -100) z[k] = -1e9; // невозможное действие выбрать нельзя
   }
   let V = 0;
   for (let i = 0; i < NU; i++) V += w[OV + i] * u[i];

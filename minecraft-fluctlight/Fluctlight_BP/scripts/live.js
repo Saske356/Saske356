@@ -13,7 +13,7 @@ export const RT = { init: null, jump: null, acc: 0, tick: 0, ents: new Map(), cr
 const dim = () => world.getDimension("overworld");
 export const dimension = dim;
 const RATE = { 0: 0, 1: 0.1, 5: 0.5, 20: 2, 100: 10 };
-const MAX_EMB = 40, MAX_CRE = 16;
+const MAX_EMB = 80, MAX_CRE = 0;
 
 export const toGrid = (l) => ({ x: Math.floor(l.x) - Z.origin.x, y: Math.floor(l.y) - Z.origin.y, z: Math.floor(l.z) - Z.origin.z });
 export const toWorld = (x, y, z) => ({ x: Z.origin.x + x + 0.5, y: Z.origin.y + y, z: Z.origin.z + z + 0.5 });
@@ -28,7 +28,7 @@ export function startInit(loc, { keepSouls = false, size = 96, founders = false,
   const gy = Math.floor(loc.y) - 1;
   const origin = { x: Math.floor(loc.x) - (size >> 1), y: gy - 9, z: Math.floor(loc.z) - (size >> 1) };
   RT.init = { origin, x: 0, w: size, d: size, cells: new Uint8Array(size * H * size), keepSouls, founders, at: { ...loc }, player };
-  world.sendMessage("§bМир пробуждается... Не уходи далеко, пока он не будет готов.");
+  world.sendMessage("§bЛюди пробуждаются...");
   return true;
 }
 // Расширение мира: старая часть сохраняется, новые края читаются из настоящих блоков
@@ -69,7 +69,7 @@ function initTick() {
     }
     it.x++;
   }
-  if (!ex) for (const p of world.getAllPlayers()) p.onScreenDisplay.setActionBar(`§bМир пробуждается: ${Math.floor(it.x / it.w * 100)}%`);
+  if (!ex) for (const p of world.getAllPlayers()) p.onScreenDisplay.setActionBar(`§bЛюди пробуждаются: ${Math.floor(it.x / it.w * 100)}%`);
   if (it.x < it.w) return;
   if (ex) return finishExpand(it);
   // готово
@@ -83,11 +83,6 @@ function initTick() {
     if (t === T.CROP) Z.crops.set(i, 3); else if (t === T.BUSH) Z.bushes.set(i, 0); else if (t === T.SAPLING) Z.saplings.set(i, 300);
     if (isLight(t)) Z.torches.add(i);
     if (t === T.FIRE) Z.fires.set(i, 30);
-  }
-  // дикие ягодные кусты — пища первых людей
-  for (let n = 0; n < 1500 && Z.bushes.size < W * D / 25; n++) {
-    const x = Math.floor(Math.random() * W), z = Math.floor(Math.random() * D), y = surfaceY(x, z);
-    if (y > 0 && y < H - 1 && get(x, y - 1, z) === T.GROUND && get(x, y, z) === T.AIR) set(x, y, z, T.BUSH);
   }
   upgradeLaws();
   if (!M.flags.genesisFrom) M.flags.genesisFrom = M.year;
@@ -110,7 +105,7 @@ function initTick() {
   RT.ents.clear();
   if (it.founders) spawnFounders(it.at, it.player);
   Store.saveAll();
-  if (!it.founders) world.sendMessage("§aМир готов.");
+
 }
 
 // ---------------------------------------------------------------------
@@ -166,13 +161,8 @@ function finishExpand(it) {
   for (const c of [...M.souls.values(), ...Z.beasts, ...Z.shades]) { c.x += offX; c.z += offZ; }
   for (const s of M.souls.values()) s.visit = [];
   rebuildTop();
-  // новые земли тоже покрыты дикими кустами
-  for (let n = 0; n < 1200 && Z.bushes.size < W * D / 40; n++) {
-    const x = Math.floor(Math.random() * W), z = Math.floor(Math.random() * D), y = surfaceY(x, z);
-    if (y > 0 && y < H - 1 && get(x, y - 1, z) === T.GROUND && get(x, y, z) === T.AIR) set(x, y, z, T.BUSH);
-  }
   RT.init = null;
-  if (!M.flags.lastSizeNote || W * D >= M.flags.lastSizeNote * 2) { M.flags.lastSizeNote = W * D; chronicle(`Люди ушли дальше — известный им мир теперь ${W}×${D}.`); }
+
   Store.saveAll();
 }
 // новые законы мира для старых миров: 16 звуков, новые искусства
@@ -232,8 +222,9 @@ function syncTick(budget) {
     if (t !== cur) set(x, y, z, t, true);
   }
 }
-// Положение настоящих мобов обновляется перед каждым шагом — даже при ускорении ×100
-function refreshMobs() { for (const m of Z.mobs) { try { const g = toGrid(m.e.location); m.x = g.x; m.y = g.y; m.z = g.z; } catch { } } Z.mobs = Z.mobs.filter((m) => { try { return m.e.isValid; } catch { return false; } }); }
+export const PREY = ["minecraft:cow", "minecraft:pig", "minecraft:sheep", "minecraft:chicken", "minecraft:rabbit", "minecraft:goat", "minecraft:mooshroom"];
+// Положение настоящих мобов и животных обновляется перед каждым шагом — даже при ускорении ×100
+function refreshMobs() { for (const m of [...Z.mobs, ...Z.prey]) { try { const g = toGrid(m.e.location); m.x = g.x; m.y = g.y; m.z = g.z; } catch { } } const alive = (m) => { try { return m.e.isValid; } catch { return false; } }; Z.mobs = Z.mobs.filter(alive); Z.prey = Z.prey.filter(alive); }
 
 // ---------------------------------------------------------------------
 //  Отображение душ и существ
@@ -244,7 +235,7 @@ function nearestPlayerDist(s, players) {
   return bd;
 }
 // слоты основателей с тонкими (как у Алекс) руками
-const SLIM = new Set([2, 3, 5, 6, 7]);
+const SLIM = new Set([2, 3, 4, 5, 6, 7]);
 const STAGE_EV = ["fl:to_seed", "fl:to_child", "fl:to_adult", "fl:to_elder"];
 
 function reconcile() {
@@ -271,7 +262,7 @@ function reconcile() {
     } catch { }
   }
   // существа
-  const cres = [...Z.beasts.map((c) => [BEAST, c]), ...Z.shades.map((c) => [SHADE, c])].slice(0, MAX_CRE * 2);
+  const cres = []; // своих существ аддон не создаёт
   const wantC = new Set(cres.map(([, c]) => c.id));
   for (const type of [BEAST, SHADE]) for (const e of d.getEntities({ type })) {
     const cid = e.getDynamicProperty("fl3:cid");
@@ -352,10 +343,11 @@ function onDeaths(dead) {
 //  Прыжок во времени
 // ---------------------------------------------------------------------
 export function startJump(years, player) {
+  years = Math.min(years, 20);
   if (RT.jump || !Z.ready) return false;
   Z.gods = []; Z.mobs = [];
   RT.jump = {
-    target: Z.step + Math.round(years * DAY), from: Z.step, years, player,
+    target: Z.step + Math.round(years * 2400), from: Z.step, years, player,
     pop0: M.souls.size, births0: M.births, deaths0: { ...M.deaths }, firsts0: new Set(Object.keys(M.firsts)),
     chron0: M.chronicle.length, cmds0: M.cmds.filter((c) => c.found).length, gen0: M.maxGen, t0: Date.now(),
   };
@@ -398,6 +390,14 @@ export function tick() {
   if (RT.tick % 200 === 0) maybeExpand();
   // настоящие враждебные мобы Minecraft внутри мира душ — души их видят и могут бить
   if (RT.tick % 4 === 0) {
+    Z.prey = [];
+    try {
+      const c = toWorld(W >> 1, H >> 1, D >> 1);
+      for (const t of PREY) for (const e of dim().getEntities({ type: t, location: c, maxDistance: Math.max(W, D) })) {
+        const g = toGrid(e.location);
+        if (inside(g.x, Math.max(0, g.y), g.z)) Z.prey.push({ x: g.x, y: g.y, z: g.z, e, real: true, type: t });
+      }
+    } catch { }
     Z.mobs = [];
     try {
       const c = toWorld(W >> 1, H >> 1, D >> 1);
@@ -413,7 +413,7 @@ export function tick() {
   const t0 = Date.now();
   let dead = [];
   const focus = new Set(RT.ents.keys());
-  while (RT.acc >= 1 && Date.now() - t0 < 35) { RT.acc -= 1; if (Z.mobs.length) refreshMobs(); dead = dead.concat(worldStep(focus)); }
+  while (RT.acc >= 1 && Date.now() - t0 < 35) { RT.acc -= 1; if (Z.mobs.length || Z.prey.length) refreshMobs(); dead = dead.concat(worldStep(focus)); }
   if (RT.acc > 3) RT.acc = 0;
   onDeaths(dead);
   if (RT.tick % 20 === 0) reconcile();

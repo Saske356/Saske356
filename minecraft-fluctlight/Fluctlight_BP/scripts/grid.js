@@ -11,13 +11,14 @@ export const T = {
   FIRE: 23, LAVA: 24,
 };
 export const TN = ["воздух", "земля", "камень", "бревно", "листва", "вода", "песок", "уголь", "железо", "доски", "булыжник", "факел", "пшеница", "куст", "саженец", "?", "грядка", "гравий", "печь", "стекло", "дверь", "лежанка", "книга на подставке", "огонь", "лава"];
-export const DAY = 240;             // шагов в сутках (1 сутки = 1 год жизни души)
+export const DAY = 240;             // шагов в сутках мира людей (смена дня и ночи в прыжке)
+export const YEAR = 2400;           // шагов в году жизни: при ×1 год = одни сутки Minecraft (20 минут)
 export const NIGHT_FROM = 150;
 
 export const Z = {
   ready: false, cells: null, top: null, origin: null,
   crops: new Map(), bushes: new Map(), saplings: new Map(), torches: new Set(), texts: new Map(), fires: new Map(),
-  dirty: new Set(), beasts: [], shades: [], gods: [], mobs: [], nextCre: 1, step: 0, realNight: null,
+  dirty: new Set(), beasts: [], shades: [], gods: [], mobs: [], prey: [], nextCre: 1, step: 0, realNight: null,
 };
 
 export const I = (x, y, z) => (y * D + z) * W + x;
@@ -190,18 +191,8 @@ export function natureStep(souls) {
       Z.cells[i] = T.AIR;
       if (!growTree(x, y, z)) set(x, y, z, T.SAPLING);
     }
-    if (Z.bushes.size < area / 18 && Math.random() < 0.35) { const p = randomSurface(); if (p) { set(p[0], p[1], p[2], T.BUSH); Z.bushes.set(I(...p), 60); } }
-    if (Math.random() < 0.01) { const p = randomSurface(); if (p) set(p[0], p[1], p[2], T.SAPLING); }
   }
-  // звери появляются
-  if (Math.random() < 0.012) {
-    const k = Math.floor(Math.random() * KINDS.length), K = KINDS[k];
-    const scale = area / 4096;
-    if (Z.beasts.filter((b) => b.kind === k).length < K.max * scale && (K.predator ? true : !night)) {
-      const p = randomSurface();
-      if (p && !souls.some((s) => Math.abs(s.x - p[0]) + Math.abs(s.z - p[2]) < 6)) Z.beasts.push({ id: Z.nextCre++, x: p[0], y: p[1], z: p[2], hp: K.hp, dir: 0, kind: k, hunger: 0 });
-    }
-  }
+  // аддон не добавляет в мир ни зверей, ни растений: только то, что есть в настоящем Minecraft
   for (const b of Z.beasts) {
     const K = KINDS[b.kind || 0];
     if (K.predator) { predatorStep(b, souls, night); continue; }
@@ -211,12 +202,6 @@ export function natureStep(souls) {
     if (nearS) { dx = Math.sign(b.x - nearS.x); dz = Math.sign(b.z - nearS.z); if (Math.random() < 0.5) dx = 0; else dz = 0; }
     else { const d = [[1, 0], [-1, 0], [0, 1], [0, -1], [0, 0]][Math.floor(Math.random() * 5)]; dx = d[0]; dz = d[1]; }
     creatureMove(b, dx, dz);
-  }
-  // тьма порождает тени
-  const maxSh = 2 + Math.floor(souls.length / 6);
-  if (night && Z.shades.length < maxSh && Math.random() < 0.05) {
-    const x = Math.floor(Math.random() * W), z = Math.floor(Math.random() * D), y = surfaceY(x, z);
-    if (!lit(x, y, z) && !souls.some((s) => Math.abs(s.x - x) + Math.abs(s.z - z) < 8)) Z.shades.push({ id: Z.nextCre++, x, y, z, hp: 10, dir: 0 });
   }
   for (const sh of Z.shades) {
     if (!night && exposed(sh.x, sh.y + 1, sh.z)) sh.hp -= 1;

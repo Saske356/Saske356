@@ -26,7 +26,7 @@ function unpackGenes(g, v) {
 }
 export function soulToData(s) {
   const o = { v: FORMAT };
-  for (const k of ["id", "name", "gen", "age", "x", "y", "z", "dir", "hp", "hunger", "fatigue", "breath", "inv", "sel", "par", "parNames", "kids", "kin", "mem", "th", "said", "stats", "known", "mood", "lastBirth", "born", "mana", "books", "royal", "spouse", "bond", "widow"]) o[k] = s[k];
+  for (const k of ["id", "name", "gen", "age", "x", "y", "z", "dir", "hp", "hunger", "fatigue", "breath", "inv", "sel", "par", "parNames", "kids", "kin", "mem", "th", "said", "stats", "known", "mood", "lastBirth", "born", "mana", "books", "royal", "spouse", "bond", "widow", "home", "homeQ", "design", "bestDesign", "bestQ"]) o[k] = s[k];
   o.ge = packGenes(s.ge);
   o.w = NN.packW(s.brain.w);
   o.act = Array.from(s.act, (v) => Math.round(v * 1000) / 1000);

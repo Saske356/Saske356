@@ -1,5 +1,5 @@
 // Ход времени: один шаг всего мира. Одинаков в живом режиме и в прыжке.
-import { Z, DAY, natureStep } from "./grid.js";
+import { Z, DAY, YEAR, natureStep } from "./grid.js";
 import { M, Soul, soulStep, births, deaths, chronicle } from "./soul.js";
 import { W, D, surfaceY, standable } from "./grid.js";
 
@@ -46,12 +46,12 @@ export function worldStep(focus = null) {
   const souls = [...M.souls.values()];
   for (let i = souls.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [souls[i], souls[j]] = [souls[j], souls[i]]; }
   natureStep(souls);
-  M.year = Z.step / DAY;
+  M.year = Z.step / YEAR;
   for (const s of souls) if (s.hp > 0) soulStep(s, souls, M.souls, focus ? !focus.has(s.id) : false);
   births(souls, M.souls);
   genesis({ x: W >> 1, z: D >> 1 });
   const dead = deaths([...M.souls.values()], M.souls);
-  if (Z.step % DAY === 0) {
+  if (Z.step % YEAR === 0) {
     const dsum = Object.values(M.deaths).reduce((a, b) => a + b, 0);
     M.hist.push({ y: Math.floor(M.year), p: M.souls.size, b: M.births, d: dsum, m: M.deaths.murder || 0, f: Object.keys(M.firsts).length, c: M.cmds.filter((c) => c.found).length });
     if (M.hist.length > 2000) M.hist.splice(0, M.hist.length - 2000);

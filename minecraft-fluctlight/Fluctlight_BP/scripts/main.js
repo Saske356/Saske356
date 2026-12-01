@@ -3,8 +3,9 @@
 //  Точка входа: циклы, события мира, кристаллы.
 // =====================================================================
 import { world, system, ItemStack } from "@minecraft/server";
+import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { Z, set, fromReal, inside, T } from "./grid.js";
-import { M, hooks, front } from "./soul.js";
+import { M, hooks, front, first } from "./soul.js";
 import * as Store from "./store.js";
 import { RT, tick, toGrid, releaseFrom, extractTo, upgradeLaws, SOUL } from "./live.js";
 import { mainMenu, soulMenu, jumpReport } from "./ui.js";
@@ -34,6 +35,18 @@ hooks.onHitGod = (s, god, dmg) => {
   const r = RT.ents.get(s.id);
   try { god.p.applyDamage(Math.max(1, dmg * 0.5), r ? { cause: "entityAttack", damagingEntity: r.e } : { cause: "entityAttack" }); } catch { }
 };
+// Человек убил настоящее животное — забирает добычу, как игрок
+const LOOT = { "minecraft:cow": [["meat", 2], ["hide", 1]], "minecraft:mooshroom": [["meat", 2], ["hide", 1]], "minecraft:pig": [["meat", 2]], "minecraft:sheep": [["meat", 1], ["hide", 1]], "minecraft:goat": [["meat", 1], ["hide", 1]], "minecraft:chicken": [["meat", 1]], "minecraft:rabbit": [["meat", 1], ["hide", 1]] };
+world.afterEvents.entityDie.subscribe((ev) => {
+  const k = ev.damageSource?.damagingEntity;
+  if (k?.typeId !== SOUL) return;
+  const s = M.souls.get(k.getDynamicProperty("fl3:id"));
+  if (!s) return;
+  const t = ev.deadEntity?.typeId;
+  for (const [item, n] of LOOT[t] || []) s.give(item, n);
+  if (LOOT[t]) { s.stats.beasts++; first("hunt", `${s.name} добыл зверя и мясо.`); }
+  else { s.stats.shades++; first("monster", `${s.name} убил чудовище.`); }
+});
 // Душа ударила настоящего моба
 hooks.onHitMob = (s, mob, dmg) => {
   const r = RT.ents.get(s.id);
@@ -83,6 +96,28 @@ for (const ev of [world.afterEvents?.chatSend, world.beforeEvents?.chatSend]) {
   if (chatHooked || !ev?.subscribe) continue;
   try { ev.subscribe((e) => godSpeaks(e.sender, e.message)); chatHooked = true; } catch { }
 }
+// Нажал на человека → «Поговорить»: сказать что-то (поле ввода) или открыть его разум
+const lastOpen = new Map();
+const busy = (p) => { const t = system.currentTick; if ((lastOpen.get(p.id) || -99) > t - 10) return true; lastOpen.set(p.id, t); return false; };
+async function talkMenu(p, s) {
+  const r = await new ActionFormData().title(`§1${s.royal ? "§6" : ""}${s.name}`).body(`«${s.th}»`)
+    .button("§6Сказать...").button("Разум и действия").button("Закрыть").show(p).catch(() => null);
+  if (!r || r.canceled) return;
+  if (r.selection === 0) {
+    const m = await new ModalFormData().title("Сказать людям рядом").textField("Твои слова услышат все люди в 16 блоках", "Привет").show(p).catch(() => null);
+    if (m && !m.canceled && m.formValues?.[0]) godSpeaks(p, String(m.formValues[0]));
+  } else if (r.selection === 1) soulMenu(p, s);
+}
+world.afterEvents.playerInteractWithEntity.subscribe((ev) => {
+  if (ev.target?.typeId !== SOUL) return;
+  const s = M.souls.get(ev.target.getDynamicProperty("fl3:id"));
+  if (s && !busy(ev.player)) system.run(() => talkMenu(ev.player, s));
+});
+// Кристалл при нажатии на блок (на телефоне это частый случай) — тоже открывает меню
+world.afterEvents.playerInteractWithBlock?.subscribe((ev) => {
+  if (ev.itemStack?.typeId !== "fl:observer_crystal" || busy(ev.player)) return;
+  system.run(() => mainMenu(ev.player));
+});
 // Если версия игры не отдаёт чат скриптам — та же речь через /scriptevent fl:say текст
 system.afterEvents.scriptEventReceive.subscribe((e) => {
   if (e.id === "fl:say" && e.sourceEntity?.typeId === "minecraft:player") godSpeaks(e.sourceEntity, e.message);
@@ -116,7 +151,8 @@ world.afterEvents.itemUse.subscribe((ev) => {
   const p = ev.source, it = ev.itemStack;
   if (!it) return;
   if (it.typeId === "fl:observer_crystal") {
-    system.run(() => { const looked = lookedSoul(p); if (looked) soulMenu(p, looked); else mainMenu(p); });
+    if (busy(p)) return;
+    system.run(() => { const looked = lookedSoul(p); if (looked) talkMenu(p, looked); else mainMenu(p); });
   } else if (it.typeId === "fl:memory_shard") {
     system.run(() => {
       const slot = p.selectedSlotIndex;
@@ -167,7 +203,9 @@ world.afterEvents.playerSpawn.subscribe((ev) => {
     const c = p.getComponent("minecraft:inventory").container;
     for (let i = 0; i < 3; i++) c.addItem(new ItemStack("fl:memory_shard", 1));
     p.addTag("fl3_kit");
-    p.sendMessage("§bУ тебя Кристалл Наблюдателя (его нельзя выбросить) и 3 Кристалла Памяти.§f Говори с людьми прямо в чате.");
+    p.sendMessage(chatHooked
+      ? "§bУ тебя Кристалл Наблюдателя (его нельзя выбросить).§f Говори с людьми прямо в чате или нажми на человека → «Поговорить»."
+      : "§bУ тебя Кристалл Наблюдателя (его нельзя выбросить).§f Чтобы говорить с людьми, нажми на человека → «Поговорить» → «Сказать». (Эта версия игры не даёт аддонам читать чат.)");
   } catch { }
 });
 system.runInterval(() => { for (const p of world.getAllPlayers()) ensureCrystal(p); }, 200);

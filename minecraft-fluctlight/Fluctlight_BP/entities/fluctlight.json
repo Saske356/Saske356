@@ -142,6 +142,20 @@
             "deals_damage": "no"
           }
         ]
+      },
+      "minecraft:interact": {
+        "interactions": [
+          {
+            "on_interact": {
+              "filters": {
+                "test": "is_family",
+                "subject": "other",
+                "value": "player"
+              }
+            },
+            "interact_text": "action.interact.fl_talk"
+          }
+        ]
       }
     },
     "events": {

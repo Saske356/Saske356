@@ -4,3 +4,4 @@ item.spawn_egg.entity.fl:fluctlight.name=Soul Seed (Fluctlight)
 item.fl:memory_shard.name=Memory Crystal
 entity.fl:beast.name=Beast
 entity.fl:shade.name=Shade
+action.interact.fl_talk=Talk
