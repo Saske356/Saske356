@@ -34,7 +34,7 @@ export function startInit(loc, { keepSouls = false, size = 96, founders = false,
 }
 // Расширение мира: старая часть сохраняется, новые края читаются из настоящих блоков
 // Мир растёт туда, куда уходят люди (до 256×256), если та местность загружена
-const MAX_SIZE = 256, STEP = 32, NEAR_EDGE = 8;
+const MAX_SIZE = 512, STEP = 48, NEAR_EDGE = 12;
 function loaded(x, z) { try { return !!dim().getBlock({ x, y: Z.origin.y + 8, z }); } catch { return false; } }
 export function maybeExpand() {
   if (RT.init || RT.jump || !Z.ready) return;

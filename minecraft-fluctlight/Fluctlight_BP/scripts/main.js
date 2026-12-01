@@ -4,7 +4,7 @@
 // =====================================================================
 import { world, system, ItemStack } from "@minecraft/server";
 import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
-import { Z, set, fromReal, inside, T } from "./grid.js";
+import { Z, set, fromReal, inside, T, YEAR } from "./grid.js";
 import { M, hooks, front, first } from "./soul.js";
 import * as Store from "./store.js";
 import { RT, tick, toGrid, releaseFrom, extractTo, upgradeLaws, SOUL, wanderers } from "./live.js";
@@ -31,7 +31,7 @@ hooks.onUtter = (s, utt) => {
   lastChat = RT.tick;
   const [fx, , fz] = front(s);
   const to = [...M.souls.values()].find((o) => o !== s && o.x === fx && o.z === fz);
-  world.sendMessage(`§e${s.name}${to ? `§7 → ${to.name}` : ""}§f: ${t} §8«${sounds(utt)}»`);
+  world.sendMessage(`§e${s.name}${to ? `§7 → ${to.name}` : ""}§f: ${t}`);
 };
 
 // Душа ударила Бога (игрока)
@@ -105,7 +105,15 @@ function affection(p, s, act) {
 let lastNightTry = -1;
 system.runInterval(() => {
   const w = wifeSoul(), p = world.getAllPlayers()[0];
-  if (!w || !p || !Z.ready || w.preg || !Z.realNight) return;
+  // наступила ночь — жена бросает дела и ложится
+  if (w && Z.ready && Z.realNight && !w.order && w.task && w.task.k !== SK.SLEEP && w.task.k !== SK.FLEE && w.task.k !== SK.FIGHT && w.hunger < 0.7) w.task.done = true;
+  if (!w || !p || !Z.ready || w.preg) return;
+  // вы оба хотите ребёнка: когда она рядом с тобой в плодные дни — зачатие (желание помнит 3 года)
+  if (w.wantChild && Z.step - w.wantChild < YEAR * 3) {
+    const g0 = toGrid(p.location);
+    if (Math.abs(g0.x - w.x) + Math.abs(g0.z - w.z) <= 3 && fertility(w) > 0 && conceiveWithGod(w)) { w.wantChild = 0; chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false); return; }
+  }
+  if (!Z.realNight) return;
   const night = Math.floor(world.getAbsoluteTime() / 24000);
   if (night === lastNightTry) return;
   const g = toGrid(p.location);
@@ -144,7 +152,7 @@ function askWife(heard) {
   const w = wifeSoul();
   if (!w) return false;
   const { ctx, near } = wifeCtx(w);
-  if (near > 16 && !heard.toLowerCase().includes(w.name.toLowerCase())) return false;
+  if (near > 40 && !heard.toLowerCase().includes(w.name.toLowerCase())) return false;
   system.run(() => { try { world.getDimension("overworld").runCommand("scriptevent fl:ask " + JSON.stringify({ ctx, heard: heard.slice(0, 400) })); } catch { } });
   return true;
 }
@@ -165,8 +173,14 @@ function wifeAct(msg) {
     w.remember(`Я сказала Вождю: «${text.slice(0, 80)}»`);
     world.sendMessage(`§d<${w.name}>§f ${text}`);
   }
-  if (d.do === "stay") { w.task = { k: SK.SLEEP, t: 0, done: false, stay: true }; w.hold = 200; }
-  else if (d.do && DO[d.do] !== undefined) w.task = { k: DO[d.do], t: 0, done: false, ordered: true };
+  if (d.do === "stay") { w.task = { k: SK.SLEEP, t: 0, done: false, stay: true }; w.hold = 200; w.order = { k: SK.SLEEP, stay: true }; }
+  else if (d.do === "free") { w.order = null; w.hold = 0; if (w.task) w.task.done = true; }
+  else if (d.do && DO[d.do] !== undefined) {
+    w.task = { k: DO[d.do], t: 0, done: false, ordered: true };
+    // «за мной», «спать», «к детям» — держится, пока не отменишь; остальное — одно дело
+    if ([SK.FOLLOW, SK.SLEEP, SK.SOCIAL].includes(DO[d.do])) w.order = { k: DO[d.do] }; // разовое дело приказ не отменяет
+    w.hold = 0;
+  }
   if (d.remember) w.remember(String(d.remember).slice(0, 80));
   if (d.feel && typeof d.feel === "object") bump(w, GOD_ID, { f: +d.feel.f || 0, t: +d.feel.t || 0, l: +d.feel.l || 0, r: +d.feel.r || 0 });
 }
@@ -230,23 +244,21 @@ function godSpeaks(p, text) {
     if (s.isInfant() || Math.abs(s.x - g.x) + Math.abs(s.z - g.z) > 16 || Math.abs(s.y - g.y) > 8) continue;
     s.readQ = syms.slice(); s.heardFrom = -1;
     s.rAcc += 0.15 * s.ge.cur + 0.1 * s.ge.soc;
-    s.th = `Вождь говорит: «${sounds(syms)}»`;
+    s.th = s.wife ? `Он говорит: «${text.slice(0, 40)}»` : "Вождь что-то говорит...";
     n++;
   }
-  system.run(() => { try { p.onScreenDisplay.setActionBar(n ? `§6Тебя услышали: ${n} §8«${sounds(syms)}»` : "§7Рядом никого нет"); } catch { } });
+  system.run(() => { try { p.onScreenDisplay.setActionBar(n ? `§6Тебя услышали: ${n}` : "§7Рядом никого нет"); } catch { } });
   if (M.flags.netSeen) { askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`); return; }
   // без ИИ жена отвечает сама
   const w = wifeSoul();
   if (!w) return;
   const near = Math.abs(g.x - w.x) + Math.abs(g.z - w.z);
-  if (near > 16 && !text.toLowerCase().includes(w.name.toLowerCase())) return;
+  if (near > 40 && !text.toLowerCase().includes(w.name.toLowerCase())) { system.run(() => { try { p.onScreenDisplay.setActionBar(`§7${w.name} далеко и не слышит тебя`); } catch { } }); return; }
   const r = wifeReply(w, text, { night: Z.realNight, kids: w.kids.filter((k) => M.souls.has(k)).length, task: w.task ? ACT[w.task.k] : "" });
   if (r.hurt) w.mood = Math.max(0, w.mood - 0.15);
   if (r.love) { w.mood = Math.min(1, w.mood + 0.05); try { const e = RT.ents.get(w.id)?.e; if (e) e.dimension.spawnParticle("minecraft:heart_particle", { x: e.location.x, y: e.location.y + 2, z: e.location.z }); } catch { } }
   if (r.heal) w.mood = Math.min(1, w.mood + 0.1);
-  if (r.child && near <= 3 && !w.preg) {
-    if (conceiveWithGod(w)) { chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false); }
-  }
+  if (r.child && !w.preg) { w.wantChild = Z.step; if (near <= 3 && conceiveWithGod(w)) { w.wantChild = 0; chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false); } }
   system.runTimeout(() => wifeAct(JSON.stringify({ say: r.say, do: r.do, remember: r.remember })), 20);
   askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`); // если пакет ИИ есть, он включится
 }

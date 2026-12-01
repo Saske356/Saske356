@@ -405,6 +405,14 @@ export function soulStep(s, souls, byId, lazy = false) {
 
 // Мозг выбирает умение. Врождённые склонности (характер) — стартовый толчок, опыт их перевешивает.
 function decide(s, sens, souls, byId, near, threat) {
+  // приказ Вождя держится, пока он его не отменит (кроме опасности и сильного голода)
+  if (s.order && !threat && s.hunger < 0.8 && !(s.order.k === SK.SLEEP && s.fatigue < 0.05 && !isNight())) {
+    s.task = { k: s.order.k, t: 0, done: false, ordered: true, stay: s.order.stay };
+    if (s.order.stay) s.hold = 200;
+    return;
+  }
+  // жена ночью спит (если не голодна и нет опасности) — как любой человек
+  if (s.wife && isNight() && !threat && s.hunger < 0.7 && !s.order) { s.task = { k: SK.SLEEP, t: 0, done: false }; return; }
   const g = s.ge, night = isNight();
   const b = new Float32Array(NN.NM);
   const hasFood = sens[39] > 0, beast = Z.prey.some((x) => Math.abs(x.x - s.x) + Math.abs(x.z - s.z) < 16);

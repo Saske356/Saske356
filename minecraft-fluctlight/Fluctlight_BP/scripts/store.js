@@ -31,7 +31,7 @@ export function soulToData(s) {
   o.w = NN.packW(s.brain.w);
   o.act = Array.from(s.act, (v) => Math.round(v * 1000) / 1000);
   if (s.preg) o.preg = { ...s.preg, ge: packGenes(s.preg.ge), twin: s.preg.twin ? packGenes(s.preg.twin) : null };
-  for (const k of ["presumed", "hold"]) if (s[k] != null) o[k] = s[k];
+  for (const k of ["presumed", "hold", "order", "wantChild"]) if (s[k] != null) o[k] = s[k];
   return o;
 }
 export function soulFromData(o, { newId = false } = {}) {
