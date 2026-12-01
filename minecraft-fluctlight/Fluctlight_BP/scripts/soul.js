@@ -93,8 +93,10 @@ export const GOD_ID = -1;
 export const look = (g) => (g.sex || 0) * 24 + (g.skin || 0) * 6 + (g.hair || 0);
 // Текстуры: 0..6 — основатели, 7 — облик Вождя, 8..55 — сгенерированные внешности
 export const N_FOUNDERS = 7, GOD_LOOK = 7, GEN_LOOK0 = 8;
-export const headOf = (g) => g.head ?? GEN_LOOK0 + look(g);
-export const bodyOf = (g) => g.body ?? GEN_LOOK0 + look(g);
+// только 8 слотов: 0–1 мужчины, 2–6 женщины, 7 — Вождь. Старые внешности переносятся в слоты по полу.
+const slot = (v, g) => (v != null && v >= 0 && v < 8 ? v : (g.sex ?? 0) === 0 ? 0 : 2);
+export const headOf = (g) => slot(g.head, g);
+export const bodyOf = (g) => slot(g.body, g);
 // Гены → признаки. Подробности наследования — в genome.js
 function fromGenome(gn, extra) {
   const p = express(gn);

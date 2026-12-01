@@ -10,18 +10,18 @@
           "type": "int",
           "range": [
             0,
-            55
+            7
           ],
-          "default": 8,
+          "default": 0,
           "client_sync": true
         },
         "fl:body": {
           "type": "int",
           "range": [
             0,
-            55
+            7
           ],
-          "default": 8,
+          "default": 0,
           "client_sync": true
         },
         "fl:slim": {
