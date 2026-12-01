@@ -7,7 +7,8 @@ import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { Z, set, fromReal, inside, T } from "./grid.js";
 import { M, hooks, front, first } from "./soul.js";
 import * as Store from "./store.js";
-import { RT, tick, toGrid, releaseFrom, extractTo, upgradeLaws, SOUL } from "./live.js";
+import { RT, tick, toGrid, releaseFrom, extractTo, upgradeLaws, SOUL, wanderers } from "./live.js";
+import { SK, fertility, cyclePhase, GOD_ID } from "./soul.js";
 import { mainMenu, soulMenu, jumpReport } from "./ui.js";
 import { translate, sounds, wordsToSounds } from "./lang.js";
 
@@ -31,6 +32,51 @@ hooks.onUtter = (s, utt) => {
 };
 
 // Душа ударила Бога (игрока)
+hooks.wanderers = wanderers;
+
+// =====================================================================
+//  Разум жены через внешний ИИ (программа-мост bridge.js в Termux).
+//  Мост читает её состояние из тега на её теле и присылает слова и решения
+//  командой /scriptevent fl:wife {"say":"...","do":"follow"}.
+//  Тело, голод, усталость, умения — по-прежнему из аддона.
+// =====================================================================
+const wifeSoul = () => (M.god?.spouse != null ? M.souls.get(M.god.spouse) : null);
+const wifeEnt = (w) => w && RT.ents.get(w.id)?.e;
+const lvl = (v) => (v < 0.25 ? 0 : v < 0.5 ? 1 : v < 0.75 ? 2 : 3);
+function wifeContext() {
+  const w = wifeSoul(), e = wifeEnt(w);
+  if (!w || !e?.isValid) return;
+  const p = world.getAllPlayers()[0];
+  let near = 99;
+  if (p) { const g = toGrid(p.location); near = Math.abs(g.x - w.x) + Math.abs(g.z - w.z); }
+  const kids = w.kids.filter((k) => M.souls.has(k)).length;
+  const preg = w.preg ? Math.max(1, Math.round((Z.step - (w.preg.start ?? Z.step)) / 200)) : 0; // месяцы
+  const night = Z.realNight ? 1 : 0;
+  const ctx = ["flctx", `n=${w.name}`, `age=${Math.floor(w.age)}`, `hun=${lvl(w.hunger)}`, `fat=${lvl(w.fatigue)}`, `hp=${Math.round(w.hp)}`,
+    `preg=${preg}`, `kids=${kids}`, `near=${near}`, `night=${night}`, `task=${w.task ? w.task.k : -1}`, `mood=${w.mood.toFixed(2)}`,
+    `fert=${fertility(w) > 0 ? 1 : 0}`, `home=${w.home ? 1 : 0}`, `y=${Math.floor(M.year)}`,
+    `tr=${["fear", "cur", "soc", "emp", "agr", "att", "lib", "dil"].map((k) => Math.round((w.ge[k] ?? 0.5) * 9)).join("")}`].join("|");
+  try { for (const t of e.getTags()) if (t.startsWith("flctx|")) e.removeTag(t); e.addTag(ctx); e.addTag("fl_wife"); } catch { }
+}
+const DO = { follow: SK.FOLLOW, come: SK.FOLLOW, eat: SK.EAT, sleep: SK.SLEEP, forage: SK.FORAGE, hunt: SK.HUNT, build: SK.BUILD, chop: SK.CHOP, mine: SK.MINE, craft: SK.CRAFT, farm: SK.FARM, explore: SK.EXPLORE, family: SK.SOCIAL, flee: SK.FLEE, fight: SK.FIGHT };
+function wifeAct(msg) {
+  const w = wifeSoul();
+  if (!w) return;
+  let d;
+  try { d = JSON.parse(msg); } catch { d = { say: msg }; }
+  if (d.say) {
+    const text = String(d.say).slice(0, 300);
+    w.th = text.slice(0, 60);
+    w.remember(`Я сказала Вождю: «${text.slice(0, 80)}»`);
+    world.sendMessage(`§d<${w.name}>§f ${text}`);
+  }
+  if (d.do === "stay") { w.task = { k: SK.SLEEP, t: 0, done: false, stay: true }; w.hold = 200; }
+  else if (d.do && DO[d.do] !== undefined) w.task = { k: DO[d.do], t: 0, done: false, ordered: true };
+  if (d.remember) w.remember(String(d.remember).slice(0, 80));
+}
+system.runInterval(() => { try { wifeContext(); } catch { } }, 40);
+let lastSay = { t: "", tick: 0 };
+
 hooks.onHitGod = (s, god, dmg) => {
   const r = RT.ents.get(s.id);
   try { god.p.applyDamage(Math.max(1, dmg * 0.5), r ? { cause: "entityAttack", damagingEntity: r.e } : { cause: "entityAttack" }); } catch { }
@@ -78,6 +124,8 @@ system.runInterval(() => {
 // --- Вождь говорит в обычном чате: люди рядом (до 16 блоков) слышат его голос ---
 function godSpeaks(p, text) {
   if (!Z.ready || !M.syl.length || !text || text.startsWith("/")) return;
+  if (lastSay.t === text && system.currentTick - lastSay.tick < 60) return;
+  lastSay = { t: text, tick: system.currentTick };
   const syms = wordsToSounds(text);
   if (!syms.length) return;
   const g = toGrid(p.location);
@@ -120,7 +168,12 @@ world.afterEvents.playerInteractWithBlock?.subscribe((ev) => {
 });
 // Если версия игры не отдаёт чат скриптам — та же речь через /scriptevent fl:say текст
 system.afterEvents.scriptEventReceive.subscribe((e) => {
-  if (e.id === "fl:say" && e.sourceEntity?.typeId === "minecraft:player") godSpeaks(e.sourceEntity, e.message);
+  if (e.id === "fl:wife") { wifeAct(e.message); return; }
+  if (e.id !== "fl:say") return;
+  const p = e.sourceEntity?.typeId === "minecraft:player" ? e.sourceEntity : world.getAllPlayers()[0];
+  if (!p || (lastSay.t === e.message && system.currentTick - lastSay.tick < 60)) return;
+  lastSay = { t: e.message, tick: system.currentTick };
+  godSpeaks(p, e.message);
 });
 
 // --- игрок меняет блоки в мире душ ---

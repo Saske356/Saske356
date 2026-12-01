@@ -1,6 +1,6 @@
 // Ход времени: один шаг всего мира. Одинаков в живом режиме и в прыжке.
 import { Z, DAY, YEAR, natureStep } from "./grid.js";
-import { M, Soul, soulStep, births, deaths, chronicle } from "./soul.js";
+import { M, Soul, soulStep, births, deaths, chronicle, hooks } from "./soul.js";
 import { W, D, surfaceY, standable } from "./grid.js";
 
 // Генезис: пока род людей не укоренился, мир сам порождает новые случайные души.
@@ -49,6 +49,7 @@ export function worldStep(focus = null) {
   M.year = Z.step / YEAR;
   for (const s of souls) if (s.hp > 0) soulStep(s, souls, M.souls, focus ? !focus.has(s.id) : false);
   births(souls, M.souls);
+  if (hooks.wanderers) hooks.wanderers();
   genesis({ x: W >> 1, z: D >> 1 });
   const dead = deaths([...M.souls.values()], M.souls);
   if (Z.step % YEAR === 0) {

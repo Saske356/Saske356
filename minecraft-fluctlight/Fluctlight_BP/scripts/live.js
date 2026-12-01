@@ -109,45 +109,59 @@ function initTick() {
 }
 
 // ---------------------------------------------------------------------
-//  Основание: 2 мужчины и 5 женщин. Время стоит, пока Вождь не выберет жену.
+//  Начало: только Вождь и его жена. Остальные — их потомки и странники.
 // ---------------------------------------------------------------------
-const FOUNDERS = [0, 0, 1, 1, 1, 1, 1]; // пол по слотам внешности 0..6
+export const WIFE_LOOK = 3;
 function spawnFounders(at, player) {
   const g = toGrid(at);
   M.flags.founders = true;
-  M.flags.noGenesis = false;
-  let made = 0;
-  // места вокруг Вождя: сначала ближние кольца, потом дальше и выше/ниже (пещера, дом)
-  const spots = [];
-  for (let r = 1; r <= 10 && spots.length < 60; r++)
-    for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
-      if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-      for (const dy of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
-        const x = g.x + dx, y = g.y + dy, z = g.z + dz;
-        if (standable(x, y, z) && !spots.some((q) => q[0] === x && q[2] === z)) { spots.push([x, y, z]); break; }
-      }
-    }
-  if (!spots.length) spots.push([g.x, g.y, g.z]);
-  for (let k = 0; k < FOUNDERS.length; k++) {
-    const [x, y, z] = spots[k % spots.length];
-    const s = Soul.create({ x, y, z, age: 18 + Math.random() * 4 });
-    s.ge.sex = FOUNDERS[k]; s.ge.head = k; s.ge.body = k; s.hunger = 0.1;
-    s.dir = Math.floor(Math.random() * 4);
-    archive(s);
-    made++;
-  }
+  let spot = null;
+  for (let r = 1; r <= 6 && !spot; r++) for (let dx = -r; dx <= r && !spot; dx++) for (let dz = -r; dz <= r && !spot; dz++)
+    for (const dy of [0, 1, -1, 2, -2]) if (standable(g.x + dx, g.y + dy, g.z + dz)) { spot = [g.x + dx, g.y + dy, g.z + dz]; break; }
+  const [x, y, z] = spot || [g.x, g.y, g.z];
   if (!M.god) M.god = { name: player?.name || "Вождь", ge: godGenes(), spouse: null };
   M.people[GOD_ID] = { n: M.god.name + " (Вождь)", x: 0, p: [], b: 0, g: 0 };
-  M.flags.awaitSpouse = true;
-  Store.UI.speed = 0;
-  chronicle(`Мир пробудился. Первых людей ${made}: двое мужчин и пять женщин. Над ними — Вождь, бессмертный Бог.`, true);
-  world.sendMessage("§6Время остановлено.§f Выбери себе жену: посмотри на неё, используй Кристалл Наблюдателя → «Взять в жёны». После этого начнётся история.");
+  const w = Soul.create({ x, y, z, age: 19 + Math.random() * 2, genes: randomGenes(1) });
+  w.ge.head = WIFE_LOOK; w.ge.body = WIFE_LOOK; w.hunger = 0.1;
+  w.royal = true; M.god.spouse = w.id; w.spouse = GOD_ID; w.wife = true;
+  w.remember("Я открыла глаза. Рядом — он. Мой муж, Вождь.");
+  w.th = "Где мы?.. Ты рядом — значит, всё хорошо.";
+  archive(w);
+  Store.UI.speed = 1;
+  chronicle(`Мир пробудился. Первые люди — Вождь и его жена ${w.name}.`, true);
+}
+// Странники: когда взрослым детям не с кем создать семью (одни родственники), издалека приходит чужой человек
+export function wanderers() {
+  if (!M.flags.founders || Z.step % 600) return;
+  const adults = [...M.souls.values()].filter((s) => s.age >= 16 && !s.wife && (s.spouse == null || !M.souls.has(s.spouse)));
+  for (const s of adults) {
+    const partner = adults.find((o) => o !== s && o.sex() !== s.sex() && !s.kin.includes(o.id) && !(o.par || []).some((p) => (s.par || []).includes(p)));
+    if (partner) continue;
+    if (Math.random() > 0.15) return; // приходят редко
+    const sex = 1 - s.sex();
+    const slots = sex === 0 ? [0, 1] : [2, 4, 5, 6];
+    for (let t = 0; t < 40; t++) {
+      const a = Math.random() * 6.28, r = 12 + Math.random() * 6;
+      const x = Math.round(s.x + Math.cos(a) * r), zz = Math.round(s.z + Math.sin(a) * r), yy = surfaceY(x, zz);
+      if (!standable(x, yy, zz)) continue;
+      const w = Soul.create({ x, y: yy, z: zz, age: 16 + Math.random() * 8, genes: randomGenes(sex) });
+      const k = slots[Math.floor(Math.random() * slots.length)];
+      w.ge.head = k; w.ge.body = k; w.hunger = 0.4; w.stranger = true;
+      w.remember("Я пришёл издалека. Здесь живут люди.");
+      archive(w);
+      chronicle(`Издалека пришёл ${sex === 1 ? "чужая женщина" : "чужой мужчина"} — ${w.name}.`, true);
+      return;
+    }
+    return;
+  }
 }
 // Божественная кровь: дети Вождя наследуют сильный дар маны и долгую жизнь
 function godGenes() {
-  const g = randomGenes();
-  for (const k of ["food", "pain", "fear", "cur", "soc", "emp", "agr", "att", "lib"]) g[k] = 0.5;
-  g.mag = 1; g.life = 95; g.sex = 0; g.head = GOD_LOOK; g.body = GOD_LOOK;
+  const g = randomGenes(0);
+  // божественная кровь: сильный дар маны, долголетие, без наследственной болезни
+  for (const k of ["mag", "life"]) g.gn.poly[k] = g.gn.poly[k].map(() => [1, 1]);
+  g.gn.dis = ["D", "D"];
+  g.mag = 1; g.life = 95; g.sick = false; g.carrier = false; g.head = GOD_LOOK; g.body = GOD_LOOK;
   return g;
 }
 function finishExpand(it) {

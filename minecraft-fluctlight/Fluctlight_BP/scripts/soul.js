@@ -3,6 +3,7 @@
 //  Душа не знает, что она душа. Для неё это просто жизнь.
 // =====================================================================
 import * as NN from "./nn.js";
+import { randomGenome, childGenome, express, genomeFromTraits } from "./genome.js";
 import { YEAR, Z, T, TN, W, D, get, set, solid, lit, sheltered, isNight, I, inside, standable, surfaceY, exposed, nearType, KINDS, CMD_DEFS, NSYM, creatureMove, XYZ } from "./grid.js";
 
 // Общее состояние мира душ (сохраняется)
@@ -93,40 +94,40 @@ export const look = (g) => (g.sex || 0) * 24 + (g.skin || 0) * 6 + (g.hair || 0)
 export const N_FOUNDERS = 7, GOD_LOOK = 7, GEN_LOOK0 = 8;
 export const headOf = (g) => g.head ?? GEN_LOOK0 + look(g);
 export const bodyOf = (g) => g.body ?? GEN_LOOK0 + look(g);
-export function randomGenes() {
-  const g = {};
-  for (const k of DRIVES) g[k] = Math.random();
-  g.temp = rnd(0.4, 1.6);      // насколько непредсказуемы поступки
-  g.lr = rnd(0.002, 0.03);     // как быстро учится
-  g.life = rnd(40, 90);        // сколько лет отпущено телу
-  g.rx = { eat: rnd(0, 3), use: rnd(0, 3), flee: rnd(0, 2), rest: rnd(0, 2), mate: rnd(0, 3) }; // врождённые рефлексы
-  g.mag = Math.random();       // дар маны
-  g.dil = Math.random();       // трудолюбие
-  g.sex = Math.random() < 0.5 ? 0 : 1;          // 0 — мужчина, 1 — женщина
-  g.skin = Math.floor(Math.random() * 4);       // цвет кожи
-  g.hair = Math.floor(Math.random() * 6);       // цвет волос
-  g.iw = NN.randomWeights();   // врождённое устройство мозга
-  return g;
+// Гены → признаки. Подробности наследования — в genome.js
+function fromGenome(gn, extra) {
+  const p = express(gn);
+  return {
+    food: p.food, pain: p.pain, fear: p.fear, cur: p.cur, soc: p.soc, emp: p.emp, agr: p.agr, att: p.att, lib: p.lib, dil: p.dil, mag: p.mag,
+    sex: p.sex, life: p.life, height: p.height, fert: p.fert, sick: p.sick, carrier: p.carrier, blood: p.blood, eye: p.eye, twins: p.twins,
+    gn, ...extra,
+  };
 }
+export function randomGenes(sex = null) {
+  return fromGenome(randomGenome(sex), {
+    temp: rnd(0.4, 1.6),       // насколько непредсказуемы поступки
+    lr: rnd(0.002, 0.03),      // как быстро учится
+    rx: { eat: rnd(0, 3), use: rnd(0, 3), flee: rnd(0, 2), rest: rnd(0, 2), mate: rnd(0, 3) }, // врождённые рефлексы
+    skin: Math.floor(Math.random() * 4), hair: Math.floor(Math.random() * 6),
+    iw: NN.randomWeights(),    // врождённое устройство мозга
+  });
+}
+export const genomeOf = (g) => g.gn || (g.gn = genomeFromTraits(g));
 export function childGenes(a, b) {
-  const g = {}, mut = (v, s, lo, hi) => clamp(v + (Math.random() < 0.04 ? rnd(-0.6, 0.6) : rnd(-s, s)), lo, hi);
+  const mom = (a.sex ?? 1) === 1 ? a : b, dad = mom === a ? b : a;
+  const mut = (v, s, lo, hi) => clamp(v + (Math.random() < 0.04 ? rnd(-0.6, 0.6) : rnd(-s, s)), lo, hi);
   const mix = (k) => (Math.random() < 0.5 ? a[k] : b[k]);
-  for (const k of DRIVES) g[k] = mut(mix(k), 0.08, 0, 1);
-  g.temp = mut(mix("temp"), 0.1, 0.2, 2.5);
-  g.lr = mut(mix("lr"), 0.003, 0.0005, 0.06);
-  g.life = mut(mix("life"), 4, 20, 140);
-  g.rx = {};
-  for (const k of ["eat", "use", "flee", "rest", "mate"]) g.rx[k] = mut(Math.random() < 0.5 ? (a.rx[k] ?? 1) : (b.rx[k] ?? 1), 0.2, 0, 4);
-  g.mag = mut(mix("mag") ?? Math.random(), 0.08, 0, 1);
-  g.dil = mut(mix("dil") ?? Math.random(), 0.08, 0, 1);
-  g.sex = Math.random() < 0.5 ? 0 : 1;
-  g.skin = Math.random() < 0.05 ? Math.floor(Math.random() * 4) : (mix("skin") ?? 0);
-  g.hair = Math.random() < 0.05 ? Math.floor(Math.random() * 6) : (mix("hair") ?? 0);
+  const rx = {};
+  for (const k of ["eat", "use", "flee", "rest", "mate"]) rx[k] = mut(Math.random() < 0.5 ? (a.rx?.[k] ?? 1) : (b.rx?.[k] ?? 1), 0.2, 0, 4);
   // голова (волосы, лицо) — от одного родителя, одежда — от другого; редко всё от одного
   const hp = Math.random() < 0.5 ? a : b, bp = Math.random() < 0.9 ? (hp === a ? b : a) : hp;
-  g.head = headOf(hp); g.body = bodyOf(bp);
-  g.iw = NN.mutateWeights(a.iw, b.iw);
-  return g;
+  return fromGenome(childGenome(genomeOf(mom), genomeOf(dad)), {
+    temp: mut(mix("temp") ?? 1, 0.1, 0.2, 2.5), lr: mut(mix("lr") ?? 0.01, 0.003, 0.0005, 0.06), rx,
+    skin: Math.random() < 0.05 ? Math.floor(Math.random() * 4) : (mix("skin") ?? 0),
+    hair: Math.random() < 0.05 ? Math.floor(Math.random() * 6) : (mix("hair") ?? 0),
+    head: headOf(hp), body: bodyOf(bp),
+    iw: NN.mutateWeights(a.iw, b.iw),
+  });
 }
 
 // ---------------------------------------------------------------------
@@ -296,6 +297,17 @@ export function soulStep(s, souls, byId, lazy = false) {
   else if (here === T.LAVA) { s.hurt(6, null, "fire"); s.th = "Жжёт!"; }
   if (get(s.x, s.y + 1, s.z) === T.WATER) { s.breath--; if (s.breath < 0) s.hurt(1, null, "drown"); } else s.breath = 20;
   if (s.age > s.ge.life) s.hurt(0.03, null, "age");
+  if (s.ge.sick && Math.random() < 0.0004) { s.hurt(1, null, "disease"); s.th = "Что-то болит внутри..."; }
+  // беременность: при голоде, ранах и болезни плод может погибнуть
+  if (s.preg) {
+    const early = Z.step - (s.preg.start ?? Z.step) < YEAR * 0.25;
+    const risk = (early ? 0.00006 : 0.00002) + (s.hunger > 0.9 ? 0.0004 : 0) + (s.hp < 6 ? 0.0006 : 0) + (s.ge.sick ? 0.0001 : 0);
+    if (Math.random() < risk) {
+      s.preg = null; s.rAcc -= 3 * s.ge.att; s.th = "Я потеряла ребёнка...";
+      s.remember("Я потеряла ребёнка."); M.miscarriages = (M.miscarriages || 0) + 1;
+      first("miscarriage", `${s.name} потеряла нерождённого ребёнка.`);
+    }
+  }
 
   // ---- ощущения → награда (влечения) ----
   const g = s.ge;
@@ -727,11 +739,42 @@ function craft(s) {
   }
 }
 
+// ---------------------------------------------------------------------
+//  Биология размножения
+// ---------------------------------------------------------------------
+const frac = (x) => x - Math.floor(x);
+// Цикл женщины: ~месяц; плодные дни — около пятой части цикла
+export function cyclePhase(s) { return frac(s.age * 12 + (s.id % 97) * 0.0371); }
+export function fertility(s) {
+  const f = s.ge.fert ?? 1;
+  if (s.sex() === 1) {
+    const meno = 44 + f * 6;
+    if (s.age < 14 || s.age > meno || s.preg) return 0;
+    const ph = cyclePhase(s);
+    if (ph < 0.4 || ph > 0.62) return 0;
+    let k = f;
+    if (s.kids.some((id) => { const c = M.souls.get(id); return c && c.isInfant(); })) k *= 0.25; // кормящая мать редко зачинает
+    if (s.hunger > 0.8) k *= 0.3; // при голоде цикл сбивается
+    if (s.age > meno - 6) k *= 0.5;
+    return k;
+  }
+  if (s.age < 14) return 0;
+  return f * (s.age > 55 ? Math.max(0.1, 1 - (s.age - 55) / 30) : 1);
+}
+function conceive(mom, dad, dadInfo) {
+  const chance = 0.35 * fertility(mom) * fertility(dad);
+  if (Math.random() >= chance) return false;
+  const tw = Math.random(), tp = 0.01 + 0.015 * (mom.ge.twins || 0);
+  const ge = childGenes(mom.ge, dad.ge);
+  const twin = tw < 0.004 ? { ...ge, iw: Float32Array.from(ge.iw) } : tw < tp ? childGenes(mom.ge, dad.ge) : null; // однояйцевые / разнояйцевые
+  mom.preg = { due: Z.step + Math.round(YEAR * 0.75), start: Z.step, other: dadInfo.id, otherName: dadInfo.name, otherGen: dadInfo.gen, ge, twin };
+  return true;
+}
 export function conceiveWithGod(s) {
   if (!M.god || s.preg || s.isChild() || s.sex() !== 1) return false;
-  s.preg = { due: Z.step + Math.round(YEAR * 0.75), other: GOD_ID, otherName: M.god.name, otherGen: 0, ge: childGenes(s.ge, M.god.ge) };
-  s.remember("Во мне растёт дитя Бога.");
   s.rAcc += 3 * s.ge.lib;
+  if (!conceive(s, { ge: M.god.ge, age: 30, sex: () => 0, kids: [], hunger: 0, id: GOD_ID }, { id: GOD_ID, name: M.god.name, gen: 0 })) return false;
+  s.remember("Во мне растёт дитя Бога.");
   return true;
 }
 function mate(s, fx, fy, fz, souls, byId) {
@@ -749,10 +792,9 @@ function mate(s, fx, fy, fz, souls, byId) {
     s.mate = o.mate = null;
     bond(s, o);
     const carrier = s.sex() === 1 ? s : o, other = carrier === s ? o : s;
-    if (M.god && M.god.spouse === carrier.id) return;
-    if (carrier.preg || carrier.hunger > 0.85 || carrier.age > carrier.ge.life * 0.85 || (carrier.lastBirth && M.year - carrier.lastBirth < 1.5)) return;
+    if (M.god && M.god.spouse === carrier.id && M.flags.wifeFaithful !== false) return;
     if (souls.length >= 300) return;
-    carrier.preg = { due: Z.step + Math.round(YEAR * 0.75), other: other.id, otherName: other.name, otherGen: other.gen, ge: childGenes(carrier.ge, other.ge) };
+    if (!conceive(carrier, other, other)) return;
     if (!s.kin.includes(o.id)) s.kin.push(o.id);
     if (!o.kin.includes(s.id)) o.kin.push(s.id);
     s.remember(`Я и ${o.name}... мы стали близки.`); o.remember(`Я и ${s.name}... мы стали близки.`);
@@ -760,7 +802,8 @@ function mate(s, fx, fy, fz, souls, byId) {
 }
 function bond(s, o) {
   if (s.spouse === o.id) { s.bond = (s.bond || 0) + 1; o.bond = (o.bond || 0) + 1; return; }
-  const sFree = s.spouse == null || !M.souls.has(s.spouse), oFree = o.spouse == null || !M.souls.has(o.spouse);
+  const taken = (x) => x.spouse === GOD_ID || (x.spouse != null && M.souls.has(x.spouse));
+  const sFree = !taken(s), oFree = !taken(o);
   if (sFree && oFree) {
     s.spouse = o.id; o.spouse = s.id; s.bond = 1; o.bond = 1;
     s.remember(`${o.name} теперь мой ${o.sex() === 1 ? "жена" : "муж"}.`); o.remember(`${s.name} теперь мой ${s.sex() === 1 ? "жена" : "муж"}.`);
@@ -793,8 +836,26 @@ export function births(souls, byId) {
   for (const s of souls) {
     if (!s.preg || Z.step < s.preg.due) continue;
     const p = s.preg; s.preg = null; s.lastBirth = M.year;
+    for (const ge of p.twin ? [p.ge, p.twin] : [p.ge]) bornOne(s, p, ge, byId);
+    if (p.twin) first("twins", `${s.name} родила двойню.`);
+    // роды опасны: при голоде, ранах, болезни и в возрасте риск выше
+    const risk = 0.004 + (s.hunger > 0.8 ? 0.02 : 0) + (s.hp < 8 ? 0.03 : 0) + (s.ge.sick ? 0.02 : 0) + (s.age > 40 ? 0.01 : 0) + (p.twin ? 0.01 : 0);
+    if (Math.random() < risk) { s.hurt(100, null, "birth"); first("birthdeath", `${s.name} умерла при родах.`); }
+  }
+}
+function bornOne(s, p, ge, byId) {
+  {
     const other = byId.get(p.other) || { id: p.other, name: p.otherName, gen: p.otherGen, royal: p.other === GOD_ID };
-    const c = Soul.create({ x: s.x, y: s.y, z: s.z, age: 0, genes: p.ge, parents: [s, other] });
+    const c = Soul.create({ x: s.x, y: s.y, z: s.z, age: 0, genes: ge, parents: [s, other] });
+    // измена: настоящий отец — не муж. Муж (если есть) считает ребёнка своим.
+    if (s.spouse != null && s.spouse !== p.other) {
+      const hus = byId.get(s.spouse);
+      c.presumed = s.spouse;
+      if (hus) { hus.kids.push(c.id); hus.kin.push(c.id); hus.remember(`У меня родился ребёнок — ${c.name}.`); c.kin.push(hus.id); }
+      M.bastards = (M.bastards || 0) + 1;
+      first("bastard", `У ${s.name} родился ребёнок не от мужа. Муж об этом не знает.`);
+    }
+    if (ge.sick) first("sickborn", `${c.name} родился с наследственной болезнью — её передали оба родителя.`);
     c.hunger = 0.2;
     const pd = (s.bestQ ?? -1) >= ((other.bestQ ?? -1)) ? s.bestDesign : other.bestDesign;
     if (pd) { c.bestDesign = pd.map((q) => q.slice()); c.bestQ = -1; }
@@ -1144,6 +1205,7 @@ function runSkill(s, task, souls, byId) {
       return;
     }
     case SK.SLEEP: {
+      if (task.stay) { s.fatigue = Math.max(0, s.fatigue - 1 / 120); if (--s.hold <= 0) task.done = true; return; } // «стой здесь»
       if (s.home && !(s.x === s.home[0] && s.z === s.home[2])) { const [hx, hy, hz] = s.home; if (get(hx, hy, hz) !== T.AIR && get(hx, hy, hz) !== T.BED) s.home = null; else if (!goTo(s, task, (x, y, z) => x === hx && z === hz && Math.abs(y - hy) <= 1, 30)) return; }
       const q = shelterQ(s.x, s.y, s.z), good = q >= 0.7;
       s.fatigue = Math.max(0, s.fatigue - (1 / 90 + q / 60));

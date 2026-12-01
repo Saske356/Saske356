@@ -30,7 +30,8 @@ export function soulToData(s) {
   o.ge = packGenes(s.ge);
   o.w = NN.packW(s.brain.w);
   o.act = Array.from(s.act, (v) => Math.round(v * 1000) / 1000);
-  if (s.preg) o.preg = { ...s.preg, ge: packGenes(s.preg.ge) };
+  if (s.preg) o.preg = { ...s.preg, ge: packGenes(s.preg.ge), twin: s.preg.twin ? packGenes(s.preg.twin) : null };
+  for (const k of ["presumed", "hold"]) if (s[k] != null) o[k] = s[k];
   return o;
 }
 export function soulFromData(o, { newId = false } = {}) {
@@ -42,7 +43,7 @@ export function soulFromData(o, { newId = false } = {}) {
     ge: unpackGenes(o.ge, v),
     brain: { w: v < 4 ? NN.unpackW(o.w, NN.DIMS_V3, SENS_V3) : NN.unpackW(o.w), ctx: new Float32Array(NN.NH) },
     act,
-    preg: o.preg ? { ...o.preg, ge: unpackGenes(o.preg.ge, v) } : null,
+    preg: o.preg ? { ...o.preg, ge: unpackGenes(o.preg.ge, v), twin: o.preg.twin ? unpackGenes(o.preg.twin, v) : null } : null,
     visit: [], pain: 0, rAcc: 0, lastR: 0, mate: null, brk: null, tr: null, lastA: 12, heard: -1, heardAge: 99,
     mana: o.mana ?? 0, shield: 0, books: o.books || [], utt: [], readQ: [],
     said: (o.said || []).filter((x) => x < 16),

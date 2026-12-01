@@ -1,0 +1,12 @@
+{
+  "provider": "groq",
+  "apiKey": "СЮДА_ВСТАВЬ_СВОЙ_КЛЮЧ",
+  "model": "",
+  "chiefName": "Вождь",
+  "port": 8000,
+  "hearDistance": 16,
+  "temperature": 0.9,
+  "historySize": 20,
+  "spontaneous": 0.25,
+  "spontaneousEverySec": 120
+}

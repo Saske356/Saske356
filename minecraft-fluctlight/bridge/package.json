@@ -1,0 +1,8 @@
+{
+  "name": "fluctlight-bridge",
+  "version": "1.0.0",
+  "description": "Мост между Minecraft Bedrock (/connect) и языковой моделью для разума жены во Флактлайте",
+  "main": "bridge.js",
+  "scripts": { "start": "node bridge.js" },
+  "dependencies": { "ws": "8.18.0" }
+}
