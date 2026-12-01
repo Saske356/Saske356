@@ -1,0 +1,7 @@
+{
+  "resource_pack_name": "fluctlight",
+  "texture_name": "atlas.items",
+  "texture_data": {
+    "fl_observer_crystal": { "textures": "textures/items/observer_crystal" }
+  }
+}

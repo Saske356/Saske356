@@ -1,0 +1,16 @@
+{
+  "format_version": "1.21.90",
+  "minecraft:item": {
+    "description": {
+      "identifier": "fl:observer_crystal",
+      "menu_category": { "category": "equipment" }
+    },
+    "components": {
+      "minecraft:icon": "fl_observer_crystal",
+      "minecraft:display_name": { "value": "item.fl:observer_crystal.name" },
+      "minecraft:max_stack_size": 1,
+      "minecraft:glint": true,
+      "minecraft:hand_equipped": true
+    }
+  }
+}

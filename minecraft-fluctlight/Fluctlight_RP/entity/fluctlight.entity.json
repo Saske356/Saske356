@@ -1,0 +1,21 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "fl:fluctlight",
+      "materials": { "default": "entity_alphatest" },
+      "textures": { "default": "textures/entity/fluctlight" },
+      "geometry": { "default": "geometry.humanoid.custom" },
+      "animations": {
+        "look_at_target": "animation.humanoid.look_at_target.default",
+        "move": "animation.humanoid.move",
+        "attack": "animation.humanoid.attack.rotations"
+      },
+      "scripts": {
+        "animate": [ "look_at_target", "move", "attack" ]
+      },
+      "render_controllers": [ "controller.render.default" ],
+      "spawn_egg": { "base_color": "#c9f6ff", "overlay_color": "#3f8cff" }
+    }
+  }
+}

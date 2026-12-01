@@ -1,0 +1,13 @@
+{
+  "format_version": "1.21.90",
+  "minecraft:recipe_shapeless": {
+    "description": { "identifier": "fl:observer_crystal" },
+    "tags": [ "crafting_table" ],
+    "ingredients": [
+      { "item": "minecraft:amethyst_shard" },
+      { "item": "minecraft:glowstone_dust" },
+      { "item": "minecraft:diamond" }
+    ],
+    "result": { "item": "fl:observer_crystal" }
+  }
+}
