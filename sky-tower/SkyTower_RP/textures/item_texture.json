@@ -1,0 +1,30 @@
+{
+  "resource_pack_name": "skytower",
+  "texture_name": "atlas.items",
+  "texture_data": {
+    "skt_bronze_blade": {
+      "textures": "textures/items/bronze_blade"
+    },
+    "skt_steel_blade": {
+      "textures": "textures/items/steel_blade"
+    },
+    "skt_moon_blade": {
+      "textures": "textures/items/moon_blade"
+    },
+    "skt_star_blade": {
+      "textures": "textures/items/star_blade"
+    },
+    "skt_dawn_blade": {
+      "textures": "textures/items/dawn_blade"
+    },
+    "skt_monster_core": {
+      "textures": "textures/items/monster_core"
+    },
+    "skt_guardian_crystal": {
+      "textures": "textures/items/guardian_crystal"
+    },
+    "skt_tower_key": {
+      "textures": "textures/items/tower_key"
+    }
+  }
+}

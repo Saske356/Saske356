@@ -1,0 +1,39 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Клинки Небесной Башни (RP)",
+    "description": "Модели и текстуры.",
+    "uuid": "d6cfb7c0-f8b4-4edc-b2a7-5aeb21395e4c",
+    "version": [
+      1,
+      0,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      90
+    ]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "5d0f3c58-7c1e-4f8a-9b7e-2a6f1c9e0b11",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "97d2a6c5-ff57-4a03-a956-7924278d1012",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ]
+}

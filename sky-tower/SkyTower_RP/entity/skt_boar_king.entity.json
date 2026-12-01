@@ -1,0 +1,32 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "skt:boar_king",
+      "materials": {
+        "default": "entity_alphatest"
+      },
+      "textures": {
+        "default": "textures/entity/skt_boar_king"
+      },
+      "render_controllers": [
+        "controller.render.default"
+      ],
+      "spawn_egg": {
+        "base_color": "#202830",
+        "overlay_color": "#d4a040"
+      },
+      "geometry": {
+        "default": "geometry.skt_boar"
+      },
+      "animations": {
+        "walk": "animation.skt_boar.walk"
+      },
+      "scripts": {
+        "animate": [
+          "walk"
+        ]
+      }
+    }
+  }
+}
