@@ -11,6 +11,8 @@ import { RT, tick, toGrid, releaseFrom, extractTo, upgradeLaws, SOUL, wanderers 
 import { SK, fertility, cyclePhase, GOD_ID } from "./soul.js";
 import { mainMenu, soulMenu, jumpReport } from "./ui.js";
 import { translate, sounds, wordsToSounds } from "./lang.js";
+import { wifeReply } from "./wifetalk.js";
+import { ACT } from "./soul.js";
 import { rel, bump, status, TALK, talk, gift, personalityType, moodWord, FLOWERS } from "./relations.js";
 
 let loaded = false, lastChat = 0;
@@ -220,7 +222,18 @@ function godSpeaks(p, text) {
     n++;
   }
   system.run(() => { try { p.onScreenDisplay.setActionBar(n ? `§6Тебя услышали: ${n} §8«${sounds(syms)}»` : "§7Рядом никого нет"); } catch { } });
-  askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`);
+  if (M.flags.netSeen) { askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`); return; }
+  // без ИИ жена отвечает сама
+  const w = wifeSoul();
+  if (!w) return;
+  const near = Math.abs(g.x - w.x) + Math.abs(g.z - w.z);
+  if (near > 16 && !text.toLowerCase().includes(w.name.toLowerCase())) return;
+  const r = wifeReply(w, text, { night: Z.realNight, kids: w.kids.filter((k) => M.souls.has(k)).length, task: w.task ? ACT[w.task.k] : "" });
+  if (r.hurt) w.mood = Math.max(0, w.mood - 0.15);
+  if (r.love) { w.mood = Math.min(1, w.mood + 0.05); try { const e = RT.ents.get(w.id)?.e; if (e) e.dimension.spawnParticle("minecraft:heart_particle", { x: e.location.x, y: e.location.y + 2, z: e.location.z }); } catch { } }
+  if (r.heal) w.mood = Math.min(1, w.mood + 0.1);
+  system.runTimeout(() => wifeAct(JSON.stringify({ say: r.say, do: r.do, remember: r.remember })), 20);
+  askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`); // если пакет ИИ есть, он включится
 }
 let chatHooked = false;
 for (const ev of [world.afterEvents?.chatSend, world.beforeEvents?.chatSend]) {
