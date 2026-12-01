@@ -1,0 +1,20 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "fl:beast",
+      "materials": {
+        "default": "entity_alphatest"
+      },
+      "textures": {
+        "default": "textures/entity/fl_beast"
+      },
+      "geometry": {
+        "default": "geometry.fl_beast"
+      },
+      "render_controllers": [
+        "controller.render.default"
+      ]
+    }
+  }
+}

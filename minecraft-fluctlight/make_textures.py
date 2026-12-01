@@ -63,3 +63,29 @@ for _ in range(40):
 pi.save(os.path.join(out, "Fluctlight_BP/pack_icon.png"))
 pi.save(os.path.join(out, "Fluctlight_RP/pack_icon.png"))
 print("ok")
+
+# ---- Зверь (кабан) 64x64 ----
+random.seed(11)
+bt = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+fill(bt, (0, 0, 64, 40), (120, 82, 52), 14)
+fill(bt, (0, 19, 28, 32), (105, 70, 44), 12)
+fill(bt, (22, 19, 32, 24), (200, 160, 140), 8)   # пятачок
+for x, y in [(6, 25), (13, 25)]: bt.putpixel((x, y), (20, 15, 10, 255))
+bt.save(os.path.join(out, "Fluctlight_RP/textures/entity/fl_beast.png"))
+
+# ---- Тень 64x64 (раскладка humanoid) ----
+sh = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+DARK = (28, 18, 40)
+for box in [(0, 0, 32, 16), (16, 16, 40, 32), (40, 16, 56, 32), (0, 16, 16, 32), (16, 48, 32, 64), (32, 48, 48, 64)]:
+    fill(sh, box, DARK, 10)
+for x, y in [(9, 12), (10, 12), (13, 12), (14, 12)]:
+    sh.putpixel((x, y), (200, 40, 255, 255))
+sh.save(os.path.join(out, "Fluctlight_RP/textures/entity/fl_shade.png"))
+
+# ---- Кристалл Памяти 16x16 ----
+ms = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+d = ImageDraw.Draw(ms)
+d.polygon([(8, 1), (12, 8), (8, 15), (4, 8)], fill=(200, 110, 255, 255), outline=(110, 40, 180, 255))
+d.polygon([(8, 3), (10, 8), (8, 12), (6, 8)], fill=(245, 215, 255, 255))
+ms.save(os.path.join(out, "Fluctlight_RP/textures/items/memory_shard.png"))
+print("ok2")

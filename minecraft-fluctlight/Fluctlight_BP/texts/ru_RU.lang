@@ -1,3 +1,6 @@
 item.fl:observer_crystal.name=Кристалл Наблюдателя
 entity.fl:fluctlight.name=Флактлайт
 item.spawn_egg.entity.fl:fluctlight.name=Зерно души (Флактлайт)
+item.fl:memory_shard.name=Кристалл Памяти
+entity.fl:beast.name=Зверь
+entity.fl:shade.name=Тень

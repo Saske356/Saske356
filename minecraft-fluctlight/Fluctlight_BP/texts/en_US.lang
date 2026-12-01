@@ -1,3 +1,6 @@
 item.fl:observer_crystal.name=Observer Crystal
 entity.fl:fluctlight.name=Fluctlight
 item.spawn_egg.entity.fl:fluctlight.name=Soul Seed (Fluctlight)
+item.fl:memory_shard.name=Memory Crystal
+entity.fl:beast.name=Beast
+entity.fl:shade.name=Shade
