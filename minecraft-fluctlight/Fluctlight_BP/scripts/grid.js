@@ -8,14 +8,15 @@ export function setSize(w, d) { W = w; D = d; }
 export const T = {
   AIR: 0, GROUND: 1, STONE: 2, LOG: 3, LEAVES: 4, WATER: 5, SAND: 6, COAL: 7, IRON: 8, PLANKS: 9, COBBLE: 10, TORCH: 11,
   CROP: 12, BUSH: 13, SAPLING: 14, FIXED: 15, FARMLAND: 16, GRAVEL: 17, FURNACE: 18, GLASS: 19, DOOR: 20, BED: 21, LECTERN: 22,
+  FIRE: 23, LAVA: 24,
 };
-export const TN = ["воздух", "земля", "камень", "бревно", "листва", "вода", "песок", "уголь", "железо", "доски", "булыжник", "факел", "пшеница", "куст", "саженец", "?", "грядка", "гравий", "печь", "стекло", "дверь", "лежанка", "книга на подставке"];
+export const TN = ["воздух", "земля", "камень", "бревно", "листва", "вода", "песок", "уголь", "железо", "доски", "булыжник", "факел", "пшеница", "куст", "саженец", "?", "грядка", "гравий", "печь", "стекло", "дверь", "лежанка", "книга на подставке", "огонь", "лава"];
 export const DAY = 240;             // шагов в сутках (1 сутки = 1 год жизни души)
 export const NIGHT_FROM = 150;
 
 export const Z = {
   ready: false, cells: null, top: null, origin: null,
-  crops: new Map(), bushes: new Map(), saplings: new Map(), torches: new Set(), texts: new Map(),
+  crops: new Map(), bushes: new Map(), saplings: new Map(), torches: new Set(), texts: new Map(), fires: new Map(),
   dirty: new Set(), beasts: [], shades: [], gods: [], mobs: [], nextCre: 1, step: 0, realNight: null,
 };
 
@@ -28,7 +29,9 @@ export function get(x, y, z) {
   if (y >= H) return T.AIR;
   return Z.cells[I(x, y, z)];
 }
-const PASS = new Set([T.AIR, T.WATER, T.TORCH, T.CROP, T.SAPLING, T.BUSH, T.DOOR]);
+const PASS = new Set([T.AIR, T.WATER, T.TORCH, T.CROP, T.SAPLING, T.BUSH, T.DOOR, T.FIRE, T.LAVA]);
+const LIGHT = new Set([T.TORCH, T.FIRE, T.LAVA]);
+const BURNS = new Set([T.LOG, T.LEAVES, T.PLANKS, T.DOOR, T.BED, T.SAPLING, T.BUSH, T.CROP]);
 export const solid = (t) => !PASS.has(t);
 export const solidFor = (t) => t === T.DOOR || solid(t); // для зверей и теней дверь закрыта
 export const isNight = () => (Z.realNight !== null ? Z.realNight : (Z.step % DAY) >= NIGHT_FROM);
@@ -46,12 +49,14 @@ export function set(x, y, z, t, fromRealWorld = false) {
   if (old === T.CROP) Z.crops.delete(i);
   if (old === T.BUSH) Z.bushes.delete(i);
   if (old === T.SAPLING) Z.saplings.delete(i);
-  if (old === T.TORCH) Z.torches.delete(i);
+  if (LIGHT.has(old)) Z.torches.delete(i);
+  if (old === T.FIRE) Z.fires.delete(i);
   if (old === T.LECTERN) Z.texts.delete(i);
   if (t === T.CROP) Z.crops.set(i, 0);
   if (t === T.BUSH) Z.bushes.set(i, 0);
   if (t === T.SAPLING) Z.saplings.set(i, 300);
-  if (t === T.TORCH) Z.torches.add(i);
+  if (LIGHT.has(t)) Z.torches.add(i);
+  if (t === T.FIRE) Z.fires.set(i, 25 + Math.floor(Math.random() * 25));
   if (!fromRealWorld) Z.dirty.add(i);
   recomputeTop(x, z);
   return true;
@@ -95,6 +100,8 @@ export function fromReal(id) {
   if (n === "wheat") return T.CROP;
   if (n.endsWith("sapling")) return T.SAPLING;
   if (n === "torch") return T.TORCH;
+  if (n === "fire" || n === "soul_fire") return T.FIRE;
+  if (n === "lava" || n === "flowing_lava") return T.LAVA;
   if (n === "farmland") return T.FARMLAND;
   if (n === "furnace" || n === "lit_furnace") return T.FURNACE;
   if (n === "glass") return T.GLASS;
@@ -121,7 +128,9 @@ export const TO_REAL = {
   [T.CROP]: "minecraft:wheat", [T.BUSH]: "minecraft:sweet_berry_bush", [T.SAPLING]: "minecraft:oak_sapling",
   [T.FARMLAND]: "minecraft:farmland", [T.GRAVEL]: "minecraft:gravel", [T.FURNACE]: "minecraft:furnace", [T.GLASS]: "minecraft:glass",
   [T.DOOR]: "minecraft:fence_gate", [T.BED]: "minecraft:hay_block", [T.LECTERN]: "minecraft:lectern",
+  [T.FIRE]: "minecraft:fire", [T.LAVA]: "minecraft:lava",
 };
+export const isLight = (t) => LIGHT.has(t);
 
 // ---------------------------------------------------------------------
 //  Природа: рост растений, звери, хищники, тьма
@@ -156,6 +165,16 @@ export const KINDS = [
 export function natureStep(souls) {
   Z.step++;
   const night = isNight();
+  // огонь: горит, гаснет, в прыжке (без настоящего Minecraft) сам перекидывается на дерево и листву
+  if (Z.fires.size && Z.step % 3 === 0) {
+    for (const [i, t] of [...Z.fires]) {
+      if (t > 3) { Z.fires.set(i, t - 3); } else { const [x, y, z] = XYZ(i); set(x, y, z, T.AIR); continue; }
+      if (Z.realNight !== null || Math.random() > 0.25) continue;
+      const [x, y, z] = XYZ(i);
+      const [dx, dy, dz] = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0]][Math.floor(Math.random() * 6)];
+      if (BURNS.has(get(x + dx, y + dy, z + dz))) set(x + dx, y + dy, z + dz, T.FIRE);
+    }
+  }
   const area = W * D;
   if (Z.step % 5 === 0) {
     for (const [i, st] of Z.crops) {

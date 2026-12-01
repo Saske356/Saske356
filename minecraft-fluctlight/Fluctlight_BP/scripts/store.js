@@ -26,7 +26,7 @@ function unpackGenes(g, v) {
 }
 export function soulToData(s) {
   const o = { v: FORMAT };
-  for (const k of ["id", "name", "gen", "age", "x", "y", "z", "dir", "hp", "hunger", "fatigue", "breath", "inv", "sel", "par", "parNames", "kids", "kin", "mem", "th", "said", "stats", "known", "mood", "lastBirth", "born", "mana", "books"]) o[k] = s[k];
+  for (const k of ["id", "name", "gen", "age", "x", "y", "z", "dir", "hp", "hunger", "fatigue", "breath", "inv", "sel", "par", "parNames", "kids", "kin", "mem", "th", "said", "stats", "known", "mood", "lastBirth", "born", "mana", "books", "royal", "spouse", "bond", "widow"]) o[k] = s[k];
   o.ge = packGenes(s.ge);
   o.w = NN.packW(s.brain.w);
   o.act = Array.from(s.act, (v) => Math.round(v * 1000) / 1000);
@@ -94,7 +94,7 @@ export function saveAll() {
     counts.people = putChunks("fl4:people:", JSON.stringify({ people: M.people, hist: M.hist, trade: M.trade }), counts.people);
     const meta = {
       format: FORMAT, origin: Z.origin, size: [W, D], ui: UI, counts,
-      M: { nextId: M.nextId, births: M.births, maxGen: M.maxGen, deaths: M.deaths, chronicle: M.chronicle, firsts: M.firsts, cmds: M.cmds, syl: M.syl, lang: M.lang, langBase: M.langBase, flags: M.flags },
+      M: { god: M.god ? { ...M.god, ge: packGenes(M.god.ge) } : null, godWords: M.godWords, marriages: M.marriages, affairs: M.affairs, nextId: M.nextId, births: M.births, maxGen: M.maxGen, deaths: M.deaths, chronicle: M.chronicle, firsts: M.firsts, cmds: M.cmds, syl: M.syl, lang: M.lang, langBase: M.langBase, flags: M.flags },
     };
     world.setDynamicProperty("fl3:meta", JSON.stringify(meta));
   } catch (e) { console.warn("fl save: " + e); }
@@ -109,6 +109,7 @@ export function loadAll() {
   if (v < 4) { UI.showThoughts = false; UI.chatSpeech = true; }
   counts = Object.assign({ grid: 0, souls: 0, aux: 0, people: 0 }, meta.counts || {});
   Object.assign(M, meta.M);
+  if (M.god && M.god.ge) M.god.ge = unpackGenes(M.god.ge, 4);
   if (v < 4) {
     // v3: 8 звуков, тайные слова из 8 символов — переносим как есть, новые искусства добавляем
     M.lang = []; M.langBase = { n: 0, c: {} };

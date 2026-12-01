@@ -2,7 +2,7 @@
 import { world } from "@minecraft/server";
 import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { Z, W, D, T, CMD_DEFS, KINDS, inside, get, set, surfaceY, standable } from "./grid.js";
-import { M, ITEM_RU, DRIVE_RU, describe, habits, role, archive } from "./soul.js";
+import { M, ITEM_RU, DRIVE_RU, describe, habits, role, archive, conceiveWithGod, chronicle, GOD_ID } from "./soul.js";
 import { dictionary, sounds } from "./lang.js";
 import * as Store from "./store.js";
 import { RT, startInit, startJump, stopJump, toGrid, founderAt, extractTo, dimension } from "./live.js";
@@ -21,13 +21,16 @@ export async function mainMenu(p) {
   }
   if (!Z.ready) {
     const r = await show(p, new ActionFormData().title("§1Кристалл Наблюдателя")
-      .body(RT.init ? "Мир душ создаётся..." : "Мира душ ещё нет.\n\nСоздай его там, где стоишь: участок 64×64 блока станет миром, в котором будут жить души. Первых людей мир породит сам.")
-      .button("Создать мир душ здесь").button("Закрыть"));
-    if (r?.selection === 0) startInit(p.location);
+      .body(RT.init ? "Мир пробуждается..." : "Людей ещё нет.\n\nИстория начнётся там, где стоишь ты — хоть в доме, хоть в пещере. Вокруг тебя появятся первые люди: двое мужчин и пять женщин. Ты — их Вождь, бессмертный Бог.\n\nВремя будет стоять, пока ты не выберешь себе жену.")
+      .button("§6Начать историю здесь").button("Закрыть"));
+    if (r?.selection === 0) startInit(p.location, { founders: true, player: p });
     return;
   }
+  const spouse = M.god?.spouse != null ? M.souls.get(M.god.spouse) : null;
   const f = new ActionFormData().title("§1Кристалл Наблюдателя")
-    .body(`Год: §e${fl(M.year)}§r   Людей: §b${M.souls.size}§r   Поколений: §d${M.maxGen}§r\nМир: ${W}×${D}   Время: ${Store.UI.speed === 0 ? "§cпауза" : "×" + Store.UI.speed}`)
+    .body((M.flags.awaitSpouse ? "§6Время стоит. Посмотри на девушку и используй Кристалл, чтобы взять её в жёны.§r\n\n" : "") +
+      (spouse ? `Жена Вождя: §6${spouse.name}§r. Наследников: ${[...M.souls.values()].filter((x) => x.par.includes(GOD_ID)).length}\n` : "") +
+      `Год: §e${fl(M.year)}§r   Людей: §b${M.souls.size}§r   Поколений: §d${M.maxGen}§r\nМир: ${W}×${D}   Время: ${Store.UI.speed === 0 ? "§cпауза" : "×" + Store.UI.speed}`)
     .button("Скорость времени").button("§5Прыжок во времени").button("§6Силы Бога").button("Люди")
     .button("Роды и родословная").button("Мир и открытия").button("Язык душ").button("Библиотека").button("Летопись")
     .button("Банк душ и коды").button("Настройки");
@@ -63,7 +66,8 @@ async function godMenu(p) {
   const r = await show(p, new ActionFormData().title("§6Силы Бога")
     .body("Души видят тебя как странное существо. Как они отнесутся к твоим чудесам — решат сами.")
     .button("Свет (факел перед тобой)").button("Дождь").button("Ясное небо").button("Молния (в того, на кого смотришь)")
-    .button("Пища (ягодный куст перед тобой)").button("Исцелить всех рядом").button("Сказать слово").button("Назад"));
+    .button("Пища (ягодный куст перед тобой)").button("Исцелить всех рядом").button("Сказать слово")
+    .button(`Бессмертие: ${M.flags.immortal === false ? "§cвыкл" : "§aвкл"}`).button("Назад"));
   if (!r) return;
   const g = toGrid(p.location), v = p.getViewDirection();
   const fx = Math.round(g.x + v.x * 2), fz = Math.round(g.z + v.z * 2);
@@ -86,6 +90,7 @@ async function godMenu(p) {
     case 4: { const y = surfaceY(fx, fz); if (standable(fx, y, fz)) { set(fx, y, fz, T.BUSH); witness("Из земли вырос куст с ягодами."); } break; }
     case 5: for (const s of near) { s.hp = 20; s.pain = 0; } witness("Боль ушла... Это сделал Бог?"); break;
     case 6: return sayMenu(p);
+    case 7: M.flags.immortal = M.flags.immortal === false; return godMenu(p);
     default: return mainMenu(p);
   }
 }
@@ -109,7 +114,7 @@ async function peopleMenu(p, page = 0) {
   const list = [...M.souls.values()].sort((a, b) => (Math.abs(a.x - g.x) + Math.abs(a.z - g.z)) - (Math.abs(b.x - g.x) + Math.abs(b.z - g.z)));
   const shown = list.slice(page * 25, page * 25 + 25);
   const f = new ActionFormData().title(`§1Люди (${list.length})`).body("Ближайшие к тебе — первыми.");
-  for (const s of shown) f.button(`§l${s.name}§r ${SEX(s)} ${fl(s.age)} лет §8пок.${s.gen}\n§1${role(s)}`);
+  for (const s of shown) f.button(`§l${s.royal ? "§6" : ""}${s.name}§r ${SEX(s)} ${fl(s.age)} лет §8пок.${s.gen}\n§1${M.god?.spouse === s.id ? "Жена Вождя" : role(s)}`);
   const more = list.length > (page + 1) * 25;
   if (more) f.button("Дальше →");
   const r = await show(p, f);
@@ -137,15 +142,37 @@ export async function soulMenu(p, s) {
     (cmds.length ? `\n§dЗнает искусства: ${cmds.join(", ")}§r` : "") +
     `\n§lВ руках:§r ${inv}\n\n§lВрождённое:§r\n${drives}\nСкорость обучения: ${bar(g.lr / 0.06)}  Непредсказуемость: ${bar(g.temp / 2.5)}\n\n` +
     `§lВоспоминания:§r\n${s.mem.slice().reverse().join("\n") || "§7пусто"}`;
-  const r = await show(p, new ActionFormData().title(`§1Разум: ${s.name}`).body(body)
-    .button("Обновить").button("Родословная").button("§dИзвлечь в Кристалл Памяти").button("§dУбрать в Банк душ").button("Код разума").button("Назад"));
+  const isSpouse = M.god && M.god.spouse === s.id;
+  const canWed = M.god && !isSpouse && !s.isChild() && !M.souls.has(M.god.spouse);
+  const f = new ActionFormData().title(`§1Разум: ${isSpouse ? "§6" : ""}${s.name}`).body((isSpouse ? "§6Жена Вождя§r\n" : s.royal ? "§6Правящий род§r\n" : "") + body);
+  const acts = [];
+  if (canWed) { f.button(`§6Взять в ${s.sex() === 1 ? "жёны" : "мужья"}`); acts.push("wed"); }
+  if (isSpouse && s.sex() === 1) { f.button("§6Зачать наследника"); acts.push("heir"); }
+  for (const [label, id] of [["Обновить", "upd"], ["Родословная", "tree"], ["§dИзвлечь в Кристалл Памяти", "shard"], ["§dУбрать в Банк душ", "bank"], ["Код разума", "code"], ["Назад", "back"]]) { f.button(label); acts.push(id); }
+  const r = await show(p, f);
   if (!r) return;
-  switch (r.selection) {
-    case 0: return soulMenu(p, s);
-    case 1: return treeMenu(p, s.id, () => soulMenu(p, s));
-    case 2: if (!extractTo(p, s)) p.sendMessage("§cНужен пустой Кристалл Памяти в инвентаре."); return;
-    case 3: return toBank(p, s);
-    case 4: return exportMenu(p, s);
+  switch (acts[r.selection]) {
+    case "wed": {
+      M.god.spouse = s.id; s.royal = true;
+      s.remember(`Бог выбрал меня. Я — ${s.sex() === 1 ? "жена" : "муж"} Вождя.`);
+      s.th = "Бог выбрал меня...";
+      archive(s);
+      chronicle(`§6Вождь взял в ${s.sex() === 1 ? "жёны" : "мужья"} ${s.name}. Так начался правящий род.`, true);
+      if (M.flags.awaitSpouse) { M.flags.awaitSpouse = false; Store.UI.speed = 1; p.sendMessage("§6История началась. Время пошло."); }
+      return;
+    }
+    case "heir": {
+      const g = toGrid(p.location);
+      if (Math.abs(g.x - s.x) + Math.abs(g.z - s.z) > 3) { p.sendMessage("§7Подойди к ней ближе."); return; }
+      if (s.preg) { p.sendMessage(`§7${s.name} уже ждёт ребёнка.`); return; }
+      if (conceiveWithGod(s)) { chronicle(`${s.name}, жена Вождя, ждёт наследника.`, true); p.sendMessage(`§6${s.name} ждёт ребёнка.`); }
+      return;
+    }
+    case "upd": return soulMenu(p, s);
+    case "tree": return treeMenu(p, s.id, () => soulMenu(p, s));
+    case "shard": if (!extractTo(p, s)) p.sendMessage("§cНужен пустой Кристалл Памяти в инвентаре."); return;
+    case "bank": return toBank(p, s);
+    case "code": return exportMenu(p, s);
     default: return peopleMenu(p);
   }
 }
@@ -192,12 +219,15 @@ async function familiesMenu(p) {
   const fam = {};
   for (const s of M.souls.values()) { const f = founderOf(s.id); (fam[f] = fam[f] || []).push(s); }
   const list = Object.entries(fam).sort((a, b) => b[1].length - a[1].length).slice(0, 20);
+  const royals = [...M.souls.values()].filter((x) => x.royal);
   const f = new ActionFormData().title("§1Роды").body("Род считается по материнской линии — от самой первой прародительницы.\nНажми на род, чтобы увидеть родословную прародителя.");
   for (const [fid, ms] of list) f.button(`Род ${person(fid)?.n || "?"} — §2${ms.length} живых\n§8поколения до ${Math.max(...ms.map((s) => s.gen))}`);
+  if (royals.length) f.button(`§6Правящий род Вождя — ${royals.length} живых`);
   f.button("Назад");
   const r = await show(p, f);
   if (!r) return;
   if (r.selection < list.length) return treeMenu(p, list[r.selection][0], () => familiesMenu(p));
+  if (royals.length && r.selection === list.length) return treeMenu(p, GOD_ID, () => familiesMenu(p));
   mainMenu(p);
 }
 

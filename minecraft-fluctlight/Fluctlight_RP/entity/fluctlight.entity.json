@@ -7,6 +7,14 @@
         "default": "entity_alphatest"
       },
       "textures": {
+        "f0": "textures/entity/souls/founder_0",
+        "f1": "textures/entity/souls/founder_1",
+        "f2": "textures/entity/souls/founder_2",
+        "f3": "textures/entity/souls/founder_3",
+        "f4": "textures/entity/souls/founder_4",
+        "f5": "textures/entity/souls/founder_5",
+        "f6": "textures/entity/souls/founder_6",
+        "f7": "textures/entity/souls/founder_7",
         "l0": "textures/entity/souls/look_0",
         "l1": "textures/entity/souls/look_1",
         "l2": "textures/entity/souls/look_2",
@@ -57,7 +65,8 @@
         "l47": "textures/entity/souls/look_47"
       },
       "geometry": {
-        "default": "geometry.humanoid.custom"
+        "default": "geometry.humanoid.custom",
+        "slim": "geometry.humanoid.customSlim"
       },
       "animations": {
         "walk": "animation.fl.walk",
@@ -72,7 +81,8 @@
         ]
       },
       "render_controllers": [
-        "controller.render.fl_soul"
+        "controller.render.fl_soul_head",
+        "controller.render.fl_soul_body"
       ],
       "spawn_egg": {
         "base_color": "#c9f6ff",

@@ -6,13 +6,27 @@
       "is_spawnable": true,
       "is_summonable": true,
       "properties": {
-        "fl:look": {
+        "fl:head": {
           "type": "int",
           "range": [
             0,
-            47
+            55
           ],
-          "default": 0,
+          "default": 8,
+          "client_sync": true
+        },
+        "fl:body": {
+          "type": "int",
+          "range": [
+            0,
+            55
+          ],
+          "default": 8,
+          "client_sync": true
+        },
+        "fl:slim": {
+          "type": "bool",
+          "default": false,
           "client_sync": true
         },
         "fl:walk": {
@@ -64,6 +78,7 @@
       "minecraft:type_family": {
         "family": [
           "fluctlight",
+          "player",
           "villager",
           "mob"
         ]

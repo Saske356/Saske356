@@ -48,3 +48,26 @@ export function dictionary() {
     return { syl, n: L ? L.n : 0, m };
   });
 }
+
+// Речь Вождя в чате → звуки, которые слышат люди.
+// Если у людей уже есть звук с таким значением — Вождь «говорит на их языке».
+// Остальные слова каждый раз звучат одинаково, и люди могут сами связать их со смыслом.
+const STEM = (w) => w.toLowerCase().replace(/ё/g, "е").replace(/[^а-яa-z0-9]/g, "");
+export function wordsToSounds(text) {
+  const out = [];
+  M.godWords = M.godWords || {};
+  const byMeaning = {};
+  M.syl.forEach((_, i) => { const m = meaning(i); if (m) byMeaning[STEM(SAY[m.word] || m.word)] = i; });
+  for (const raw of text.split(/\s+/)) {
+    const w = STEM(raw);
+    if (!w) continue;
+    let sym = byMeaning[w];
+    if (sym === undefined) {
+      if (M.godWords[w] === undefined) { let h = 0; for (const ch of w) h = (h * 31 + ch.charCodeAt(0)) >>> 0; M.godWords[w] = h % M.syl.length; }
+      sym = M.godWords[w];
+    }
+    out.push(sym);
+    if (out.length >= 8) break;
+  }
+  return out;
+}

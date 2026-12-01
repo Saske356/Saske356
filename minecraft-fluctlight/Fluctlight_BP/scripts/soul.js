@@ -79,7 +79,12 @@ export const genName = () => pick(SYL1) + pick(SYL2) + (Math.random() < 0.35 ? p
 // ---------------------------------------------------------------------
 const DRIVES = ["food", "pain", "fear", "cur", "soc", "emp", "agr", "att", "lib"];
 export const DRIVE_RU = { food: "голод", pain: "боль", fear: "страх темноты", cur: "любопытство", soc: "тяга к людям", emp: "сочувствие", agr: "агрессия", att: "привязанность к семье", lib: "тяга к близости", mag: "дар маны" };
+export const GOD_ID = -1;
 export const look = (g) => (g.sex || 0) * 24 + (g.skin || 0) * 6 + (g.hair || 0);
+// Текстуры: 0..6 — основатели, 7 — облик Вождя, 8..55 — сгенерированные внешности
+export const N_FOUNDERS = 7, GOD_LOOK = 7, GEN_LOOK0 = 8;
+export const headOf = (g) => g.head ?? GEN_LOOK0 + look(g);
+export const bodyOf = (g) => g.body ?? GEN_LOOK0 + look(g);
 export function randomGenes() {
   const g = {};
   for (const k of DRIVES) g[k] = Math.random();
@@ -107,6 +112,9 @@ export function childGenes(a, b) {
   g.sex = Math.random() < 0.5 ? 0 : 1;
   g.skin = Math.random() < 0.05 ? Math.floor(Math.random() * 4) : (mix("skin") ?? 0);
   g.hair = Math.random() < 0.05 ? Math.floor(Math.random() * 6) : (mix("hair") ?? 0);
+  // голова (волосы, лицо) — от одного родителя, одежда — от другого; редко всё от одного
+  const hp = Math.random() < 0.5 ? a : b, bp = Math.random() < 0.9 ? (hp === a ? b : a) : hp;
+  g.head = headOf(hp); g.body = bodyOf(bp);
   g.iw = NN.mutateWeights(a.iw, b.iw);
   return g;
 }
@@ -129,6 +137,7 @@ export class Soul {
       known: {}, visit: [], act: new Float32Array(NN.NM), pain: 0, rAcc: 0, lastR: 0, mood: 0,
       mate: null, preg: null, brk: null, lastAttacker: null, born: M.year, tr: null, lastA: 12,
       mana: 0, shield: 0, books: [], utt: [], readQ: [],
+      royal: parents.some((p) => p.royal || p.id === GOD_ID),
     });
     M.souls.set(s.id, s);
     M.maxGen = Math.max(M.maxGen, s.gen);
@@ -136,6 +145,10 @@ export class Soul {
     return s;
   }
 
+  // мужское тело сильнее и агрессивнее, женское — бережнее; гены те же, выражение разное
+  str() { return this.sex() === 0 ? 1.25 : 0.7; }
+  agr() { return clamp((this.ge.agr ?? 0.5) * (this.sex() === 0 ? 1.3 : 0.45), 0, 1); }
+  cou() { return clamp((this.ge.cou ?? this.ge.agr ?? 0.5) * (this.sex() === 0 ? 1.2 : 0.6), 0, 1); }
   maxMana() { return 5 + (this.ge.mag ?? 0.5) * 25; }
   sex() { return this.ge.sex ?? 0; }
   remember(t) { this.mem.push(`[${Math.floor(M.year)}] ${t}`); if (this.mem.length > 10) this.mem.shift(); }
@@ -218,7 +231,7 @@ function sense(s, souls) {
   const fs = whoAt(souls, fx, fy, fz);
   v[23] = fs && fs !== s ? 1 : 0;
   v[24] = whoAt(Z.beasts, fx, fy, fz) ? 1 : 0;
-  v[25] = whoAt(Z.shades, fx, fy, fz) || whoAt(Z.mobs, fx, fy, fz) || whoAt(Z.beasts.filter((b) => KINDS[b.kind || 0].predator), fx, fy, fz) ? 1 : 0;
+  v[25] = get(fx, fy, fz) === T.FIRE || get(fx, fy, fz) === T.LAVA || whoAt(Z.shades, fx, fy, fz) || whoAt(Z.mobs, fx, fy, fz) || whoAt(Z.beasts.filter((b) => KINDS[b.kind || 0].predator), fx, fy, fz) ? 1 : 0;
   v[26] = fs && s.kin.includes(fs.id) ? 1 : 0;
   const f = foodSpot(s); if (f) v.set(rel(s, f[0], f[1]), 27);
   // взрослый чувствует ближайшего взрослого другого пола, остальные — просто ближайшего человека
@@ -241,6 +254,7 @@ function sense(s, souls) {
   const god = nearest(s, Z.gods, 12); if (god) v.set(rel(s, god.x, god.z), 67);
   v[70] = s.mana / s.maxMana();
   v[71] = get(fx, fy, fz) === T.LECTERN ? 1 : 0;
+  v[23] = Math.max(v[23], s.spouse != null && fs && fs.id === s.spouse ? 1 : 0);
   return v;
 }
 
@@ -253,8 +267,11 @@ export function soulStep(s, souls, byId, lazy = false) {
   if (s.shield > 0) s.shield--;
   // тело
   if (s.isInfant()) {
+    const mom = s.par.map((pid) => byId.get(pid)).find((p) => p && p.sex() === 1);
     const parentNear = s.par.some((pid) => { const p = byId.get(pid); return p && Math.abs(p.x - s.x) + Math.abs(p.z - s.z) <= 2; });
-    s.hunger = clamp(s.hunger + (parentNear ? -0.004 : 0.0025), 0, 1);
+    const nursing = mom && Math.abs(mom.x - s.x) + Math.abs(mom.z - s.z) <= 2;
+    s.hunger = clamp(s.hunger + (nursing ? -0.004 : 0.0025), 0, 1);
+    if (nursing) { mom.hunger = Math.min(1, mom.hunger + 0.0012); mom.rAcc += 0.01 * mom.ge.att; }
     if (s.hunger >= 1) s.hurt(0.05, null, "famine");
     s.th = parentNear ? "Тепло... рядом кто-то родной." : s.hunger > 0.6 ? "Плачет от голода." : "Спит.";
     return;
@@ -264,6 +281,9 @@ export function soulStep(s, souls, byId, lazy = false) {
   if (s.hunger >= 1) s.hurt(0.05, null, "famine");
   // безусловный рефлекс: сильный голод + еда в руках = съесть
   if (s.hunger > 0.6 && Object.keys(FOOD).some((k) => s.inv[k])) eat(s);
+  const here = get(s.x, s.y, s.z);
+  if (here === T.FIRE) { s.hurt(2, null, "fire"); s.th = "Горю!"; }
+  else if (here === T.LAVA) { s.hurt(6, null, "fire"); s.th = "Жжёт!"; }
   if (get(s.x, s.y + 1, s.z) === T.WATER) { s.breath--; if (s.breath < 0) s.hurt(1, null, "drown"); } else s.breath = 20;
   if (s.age > s.ge.life) s.hurt(0.03, null, "age");
 
@@ -281,11 +301,14 @@ export function soulStep(s, souls, byId, lazy = false) {
   if (s._mateNearPrev !== undefined && s._mateNear && s._mateNearPrev) raw += (s._mateNear - s._mateNearPrev) * 3 * g.lib * (1 - s.hunger * 0.5);
   s._mateNearPrev = s._mateNear;
   raw -= s.hunger * s.hunger * 0.04 * (0.3 + g.food);
-  raw -= s.pain * 0.5 * (0.2 + g.pain);
+  const mother = s.preg || s.kids.some((k) => { const c = byId.get(k); return c && c.isInfant(); });
+  raw -= s.pain * 0.5 * (0.2 + g.pain) * (mother ? 2 : 1) * (s.sex() === 1 ? 1.3 : 1);
   raw -= s.fatigue * s.fatigue * 0.025;
   if (night && !lit(s.x, s.y, s.z) && !sheltered(s.x, s.y, s.z)) raw -= 0.035 * g.fear;
   raw += near.length ? 0.012 * g.soc : -0.012 * g.soc;
   if (near.some((o) => s.kin.includes(o.id))) raw += 0.02 * g.att;
+  if (s.spouse != null) { if (near.some((o) => o.id === s.spouse)) raw += 0.025 * g.att; }
+  if ((s.royal || M.god?.spouse === s.id) && Z.gods.some((q) => Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 4)) raw += 0.02 * g.att;
   let emp = 0;
   for (const o of near) emp += o.lastR;
   const r = raw + (near.length ? g.emp * 0.35 * emp / near.length : 0);
@@ -581,11 +604,11 @@ function eat(s) {
 function attack(s, fx, fy, fz, souls) {
   let wpn = 0;
   for (const [k, v] of Object.entries(WEAPON)) if (s.inv[k] && v > wpn) wpn = v;
-  const dmg = 1 + wpn + (s.isChild() ? -0.5 : 0);
+  const dmg = (1 + wpn) * s.str() * (s.isChild() ? 0.5 : 1) * (s.preg ? 0.6 : 1);
   if (wpn >= 2) first("weapon", `${s.name} впервые ударил оружием.`);
   const god = whoAt(Z.gods, fx, fy, fz);
   if (god) {
-    s.rAcc += dmg * 0.4 * s.ge.agr;
+    s.rAcc += dmg * 0.4 * s.agr();
     if (hooks.onHitGod) hooks.onHitGod(s, god, dmg);
     first("defy", `${s.name} поднял руку на Бога.`);
     return;
@@ -593,14 +616,14 @@ function attack(s, fx, fy, fz, souls) {
   const o = whoAt(souls, fx, fy, fz);
   if (o && o !== s) {
     o.hurt(dmg, s, "murder");
-    s.rAcc += dmg * 0.4 * s.ge.agr;
+    s.rAcc += dmg * 0.4 * s.agr();
     s.lastHit = o.id;
     first("violence", `${s.name} ударил ${o.name}. Первое насилие среди людей.`);
     return;
   }
   const b = whoAt(Z.beasts, fx, fy, fz);
   if (b) {
-    b.hp -= dmg; s.rAcc += dmg * 0.2 * s.ge.agr;
+    b.hp -= dmg; s.rAcc += dmg * 0.2 * s.agr();
     if (b.hp <= 0) {
       const K = KINDS[b.kind || 0];
       if (K.meat) s.give("meat", K.meat);
@@ -612,9 +635,9 @@ function attack(s, fx, fy, fz, souls) {
     return;
   }
   const mob = whoAt(Z.mobs, fx, fy, fz);
-  if (mob) { s.rAcc += dmg * 0.2 * s.ge.agr; if (hooks.onHitMob) hooks.onHitMob(s, mob, dmg); first("monster", `${s.name} ударил чудовище из внешнего мира.`); return; }
+  if (mob) { s.rAcc += dmg * 0.2 * s.agr(); if (hooks.onHitMob) hooks.onHitMob(s, mob, dmg); first("monster", `${s.name} ударил чудовище из внешнего мира.`); return; }
   const sh = whoAt(Z.shades, fx, fy, fz);
-  if (sh) { sh.hp -= dmg; s.rAcc += dmg * 0.2 * s.ge.agr; if (sh.hp <= 0) { s.stats.shades++; first("shade", `${s.name} одолел тень.`); } }
+  if (sh) { sh.hp -= dmg; s.rAcc += dmg * 0.2 * s.agr(); if (sh.hp <= 0) { s.stats.shades++; first("shade", `${s.name} одолел тень.`); } }
 }
 
 function giveFront(s, fx, fy, fz, souls) {
@@ -656,7 +679,17 @@ function craft(s) {
   }
 }
 
+export function conceiveWithGod(s) {
+  if (!M.god || s.preg || s.isChild() || s.sex() !== 1) return false;
+  s.preg = { due: Z.step + 72, other: GOD_ID, otherName: M.god.name, otherGen: 0, ge: childGenes(s.ge, M.god.ge) };
+  s.remember("Во мне растёт дитя Бога.");
+  s.rAcc += 3 * s.ge.lib;
+  return true;
+}
 function mate(s, fx, fy, fz, souls, byId) {
+  if (M.god && M.god.spouse === s.id && s.sex() === 1 && Z.gods.some((q) => Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 1)) {
+    if (conceiveWithGod(s)) { first("heir", `${s.name}, супруга Вождя, понесла наследника.`); return; }
+  }
   // сблизиться можно с тем, кто стоит рядом (спереди, сбоку или вплотную), — предпочтительно с человеком другого пола
   const adj = souls.filter((q) => q !== s && !q.isChild() && Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 1 && Math.abs(q.y - s.y) <= 1);
   const o = adj.find((q) => q.sex() !== s.sex()) || adj[0] || whoAt(souls, fx, fy, fz);
@@ -664,10 +697,11 @@ function mate(s, fx, fy, fz, souls, byId) {
   s.mate = { id: o.id, step: Z.step };
   if (o.sex() === s.sex()) { s.rAcc += 0.5 * s.ge.lib * o.ge.soc; return; } // близость без зачатия
   // взаимность: другой тоже недавно тянулся к близости — или сам расположен к этому
-  const willing = (o.mate && Z.step - o.mate.step <= 60) || Math.random() < 0.15 + o.ge.lib * 0.5;
+  const willing = (o.mate && Z.step - o.mate.step <= 60) || Math.random() < (o.spouse === s.id ? 0.6 : 0.1) + o.ge.lib * 0.4;
   if (willing) {
     s.rAcc += 3 * s.ge.lib; o.rAcc += 3 * o.ge.lib;
     s.mate = o.mate = null;
+    bond(s, o);
     const carrier = s.sex() === 1 ? s : o, other = carrier === s ? o : s;
     if (carrier.preg || carrier.hunger > 0.85 || carrier.age > carrier.ge.life * 0.85 || (carrier.lastBirth && M.year - carrier.lastBirth < 1.5)) return;
     if (souls.length >= 300) return;
@@ -675,6 +709,23 @@ function mate(s, fx, fy, fz, souls, byId) {
     if (!s.kin.includes(o.id)) s.kin.push(o.id);
     if (!o.kin.includes(s.id)) o.kin.push(s.id);
     s.remember(`Я и ${o.name}... мы стали близки.`); o.remember(`Я и ${s.name}... мы стали близки.`);
+  }
+}
+function bond(s, o) {
+  if (s.spouse === o.id) { s.bond = (s.bond || 0) + 1; o.bond = (o.bond || 0) + 1; return; }
+  const sFree = s.spouse == null || !M.souls.has(s.spouse), oFree = o.spouse == null || !M.souls.has(o.spouse);
+  if (sFree && oFree) {
+    s.spouse = o.id; o.spouse = s.id; s.bond = 1; o.bond = 1;
+    s.remember(`${o.name} теперь мой ${o.sex() === 1 ? "жена" : "муж"}.`); o.remember(`${s.name} теперь мой ${s.sex() === 1 ? "жена" : "муж"}.`);
+    M.marriages = (M.marriages || 0) + 1;
+    first("marriage", `${s.name} и ${o.name} стали первой супружеской парой.`);
+  } else {
+    // измена: близость не с супругом
+    M.affairs = (M.affairs || 0) + 1;
+    first("affair", `${s.name} и ${o.name} сблизились, хотя у кого-то из них уже есть супруг.`);
+    const hurt = (x) => { const sp = M.souls.get(x.spouse); if (sp) { sp.rAcc -= 1.5 * sp.ge.att; sp.remember(`${x.name} был с другим...`); } };
+    if (!sFree && s.spouse !== o.id) hurt(s);
+    if (!oFree && o.spouse !== s.id) hurt(o);
   }
 }
 
@@ -692,7 +743,7 @@ export function births(souls, byId) {
   for (const s of souls) {
     if (!s.preg || Z.step < s.preg.due) continue;
     const p = s.preg; s.preg = null; s.lastBirth = M.year;
-    const other = byId.get(p.other) || { id: p.other, name: p.otherName, gen: p.otherGen };
+    const other = byId.get(p.other) || { id: p.other, name: p.otherName, gen: p.otherGen, royal: p.other === GOD_ID };
     const c = Soul.create({ x: s.x, y: s.y, z: s.z, age: 0, genes: p.ge, parents: [s, other] });
     c.hunger = 0.2;
     s.kids.push(c.id); s.kin.push(c.id); s.stats.kids++;
@@ -702,6 +753,7 @@ export function births(souls, byId) {
     s.remember(`У меня родился ребёнок — ${c.name}.`);
     s.rAcc += 2 * s.ge.att;
     if (M.births === 1) first("birth", `Родился первый ребёнок: ${c.name}, дитя ${s.name} и ${other.name}.`);
+    if (p.other === GOD_ID) chronicle(`§6Родился наследник Вождя — ${c.name}, дитя ${s.name}.`, true);
     archive(c);
     byId.set(c.id, c);
   }
@@ -725,6 +777,7 @@ export function deaths(souls, byId) {
         if ([3, 5, 10, 20].includes(killer.stats.kills)) chronicle(`${killer.name} убил уже ${killer.stats.kills} человек.`, true);
       }
     } else if (cause === "age") first("oldage", `${s.name} первым умер от старости, в ${Math.floor(s.age)} лет.`);
+    if (s.spouse != null) { const sp = byId.get(s.spouse) || M.souls.get(s.spouse); if (sp && sp.spouse === s.id) { sp.spouse = null; sp.widow = s.name; } }
     // горе близких
     for (const o of souls) if (o !== s && o.hp > 0 && o.kin.includes(s.id)) {
       o.rAcc -= 2.5 * o.ge.att;
