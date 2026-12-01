@@ -1,0 +1,16 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Флактлайт: общий чат",
+    "description": "Люди и жена слышат тебя в обычном чате. Нужен эксперимент «Бета-API». Только для Minecraft 1.26.60–1.26.6x.",
+    "uuid": "3052dc8b-4008-48f6-b645-ddbfd86c755b",
+    "version": [1, 0, 0],
+    "min_engine_version": [1, 26, 60]
+  },
+  "modules": [
+    { "type": "script", "language": "javascript", "uuid": "dd50a3ed-5daf-4bd0-8530-fdfa5e92f36a", "version": [1, 0, 0], "entry": "scripts/main.js" }
+  ],
+  "dependencies": [
+    { "module_name": "@minecraft/server", "version": "2.12.0-beta" }
+  ]
+}
