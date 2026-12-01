@@ -8,7 +8,7 @@ export const GENESIS_MIN = 10, GENESIS_YEARS = 10;
 // Генезис действует только в самом начале истории мира
 export function genesis(center) {
   if (M.flags.noGenesis || M.souls.size >= GENESIS_MIN || Z.step % 60) return null;
-  if (M.flags.founders && M.souls.size > 0) return null; // мир основан Вождём — люди продолжают род сами
+  if (M.flags.founders) return null; // мир основан Вождём — люди продолжают род сами, новых из ничего не бывает
   // «начало» длится 10 лет — и дольше, пока род не укоренился (меньше 5 рождённых детей)
   // если человечество угасло полностью — мир спустя время начинает заново
   if (M.souls.size === 0 && M.births >= 5 && !M.flags.noGenesis) {

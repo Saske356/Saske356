@@ -280,11 +280,25 @@ export function soulStep(s, souls, byId, lazy = false) {
   s.mana = Math.min(s.maxMana(), (s.mana || 0) + 0.01 + (s.ge.mag ?? 0.5) * 0.02);
   if (s.shield > 0) s.shield--;
   // тело
-  if (s.isInfant()) {
-    const mom = s.par.map((pid) => byId.get(pid)).find((p) => p && p.sex() === 1);
-    const parentNear = s.par.some((pid) => { const p = byId.get(pid); return p && Math.abs(p.x - s.x) + Math.abs(p.z - s.z) <= 2; });
-    const nursing = mom && Math.abs(mom.x - s.x) + Math.abs(mom.z - s.z) <= 2;
-    s.hunger = clamp(s.hunger + (nursing ? -0.004 : 0.0025), 0, 1);
+  // малыши до 4 лет — при матери (или родных): их носят, водят за руку и кормят
+  if (s.age < 4) {
+    const mom = s.par.map((pid) => byId.get(pid)).find((p) => p && p.sex() === 1 && p.hp > 0);
+    // младенца носят на руках: мать, а если её нет — родные (сначала женщины)
+    let carrier = mom;
+    if (!carrier) {
+      const kin = souls.filter((o) => o !== s && o.hp > 0 && !o.isChild() && (s.kin.includes(o.id) || o.kids.some((k) => s.par.includes(k)) || s.par.some((p) => o.kin.includes(p))));
+      carrier = kin.sort((a, b) => (b.sex() - a.sex()) || (Math.abs(a.x - s.x) + Math.abs(a.z - s.z)) - (Math.abs(b.x - s.x) + Math.abs(b.z - s.z)))[0];
+    }
+    if (carrier) { s.x = carrier.x; s.y = carrier.y; s.z = carrier.z; s.dir = carrier.dir; }
+    const parentNear = !!carrier;
+    const nursing = !!mom && s.age < 2; // грудью — до двух лет
+    let fed = nursing;
+    if (!nursing && carrier && s.hunger > 0.4) {
+      const f = ["berries", "cooked_meat", "bread", "apple", "wheat", "meat"].find((k) => carrier.inv[k]);
+      if (f) { carrier.take(f); s.hunger = Math.max(0, s.hunger - 0.35); carrier.rAcc += 0.05 * carrier.ge.att; }
+    }
+    if (!nursing && carrier) fed = s.hunger < 0.4;
+    s.hunger = clamp(s.hunger + (nursing ? -0.004 : fed ? 0 : 0.0025), 0, 1);
     if (nursing) { mom.hunger = Math.min(1, mom.hunger + 0.0012); mom.rAcc += 0.01 * mom.ge.att; }
     if (s.hunger >= 1) s.hurt(0.05, null, "famine");
     s.th = parentNear ? "Тепло... рядом кто-то родной." : s.hunger > 0.6 ? "Плачет от голода." : "Спит.";
@@ -295,6 +309,20 @@ export function soulStep(s, souls, byId, lazy = false) {
   if (s.hunger >= 1) s.hurt(0.05, null, "famine");
   // безусловный рефлекс: сильный голод + еда в руках = съесть
   if (s.hunger > 0.6 && Object.keys(FOOD).some((k) => s.inv[k])) eat(s);
+  // врождённое: накормить голодного родного рядом (детей — в первую очередь), если у самого есть запас
+  if (!s.isChild() && Z.step % 10 === 0) {
+    const stock = Object.keys(FOOD).filter((k) => s.inv[k]);
+    const total = stock.reduce((a, k) => a + s.inv[k], 0);
+    if (total > 2 && s.hunger < 0.7) {
+      const kinOf = (o) => s.kids.includes(o.id) || o.id === s.spouse || s.kin.includes(o.id) || (o.par || []).some((p) => s.kin.includes(p));
+      const o = souls.find((o) => o !== s && !o.isInfant() && o.hunger > (o.isChild() ? 0.5 : 0.75) && Math.abs(o.x - s.x) + Math.abs(o.z - s.z) <= 6 && kinOf(o) && !Object.keys(FOOD).some((k) => o.inv[k]));
+      if (o && Math.random() < 0.4 + 0.5 * (s.ge.emp ?? 0.5)) {
+        const f = stock[0]; s.take(f); o.give(f); s.stats.gifts = (s.stats.gifts || 0) + 1; s.rAcc += 0.1 * (s.ge.emp ?? 0.5);
+        if (o.hunger > 0.6) eat(o);
+        first("share", `${s.name} поделился едой с голодным ${o.isChild() ? "ребёнком" : "родным"} — ${o.name}.`);
+      }
+    }
+  }
   const here = get(s.x, s.y, s.z);
   if (here === T.FIRE) { s.hurt(2, null, "fire"); s.th = "Горю!"; }
   else if (here === T.LAVA) { s.hurt(6, null, "fire"); s.th = "Жжёт!"; }
@@ -400,6 +428,15 @@ function decide(s, sens, souls, byId, near, threat) {
   b[SK.FARM] = child ? -2 : (s.inv.seeds || 0) > 0 || [...Z.crops.values()].some((v) => v >= 7) ? 0.5 + dil : -3;
   b[SK.LIGHT] = night && (s.inv.torch || 0) > 0 && !lit(s.x, s.y, s.z) ? 1 + g.fear : -4;
   b[SK.EXPLORE] = 0.8 * g.cur - 0.2;
+  // голод — сильнейшее влечение: чем голоднее, тем меньше остального хочется
+  if (s.hunger > 0.5) {
+    const d = (s.hunger - 0.5) * 14;
+    const ripeNear = [...Z.crops].some(([i, v]) => { if (v < 7) return false; const [x, , z] = XYZ(i); return Math.abs(x - s.x) + Math.abs(z - s.z) <= 12; });
+    if (hasFood) b[SK.EAT] += d; else { b[SK.FORAGE] += d; b[SK.HUNT] += d * (0.6 + s.agr()); b[SK.FARM] += ripeNear ? d : -d; }
+    // голодный ребёнок бежит к родным — у них есть еда
+    if (child && !hasFood) b[SK.SOCIAL] += d * 1.2;
+    for (const k of [SK.EXPLORE, SK.BUILD, SK.CHOP, SK.MINE, SK.CRAFT, SK.FOLLOW, ...(child && !hasFood ? [] : [SK.SOCIAL])]) b[k] -= d;
+  }
   // невозможное (нет еды, нет факела, нет угрозы...) — нельзя выбрать вовсе
   const NO = -100;
   if (!hasFood || s.hunger < 0.2) b[SK.EAT] = NO;
@@ -1163,7 +1200,11 @@ function runSkill(s, task, souls, byId) {
         let best = null, bd = 24;
         for (const [i, t] of Z.bushes) if (t === 0) { const [x, y, z] = XYZ(i); const d = Math.abs(x - s.x) + Math.abs(z - s.z); if (d < bd) { bd = d; best = [x, y, z, "bush"]; } }
         for (const [i, st] of Z.crops) if (st >= 7) { const [x, y, z] = XYZ(i); const d = Math.abs(x - s.x) + Math.abs(z - s.z); if (d < bd) { bd = d; best = [x, y, z, "crop"]; } }
-        if (!best) { task.k = SK.EXPLORE; return; }
+        if (!best) {
+          // ягод нет — шарит в траве: там попадаются семена (как у игрока)
+          if (get(s.x, s.y - 1, s.z) === T.GROUND && Math.random() < 0.25) { s.give("seeds"); first("seeds", `${s.name} нашёл в траве семена.`); }
+          task.k = Z.prey.some((x) => md(s, x) <= 20) && !s.isChild() ? SK.HUNT : (s.inv.seeds && !s.isChild() && s.hunger < 0.5 ? SK.FARM : SK.EXPLORE); task.t = 0; return;
+        }
         task.goal = best;
       }
       const [gx, gy, gz, kind] = task.goal;
@@ -1287,6 +1328,10 @@ function runSkill(s, task, souls, byId) {
     }
     case SK.SOCIAL: {
       let o = s.spouse != null ? byId.get(s.spouse) : null;
+      if (s.isChild() && s.hunger > 0.5) {
+        const fed = (q) => Object.keys(FOOD).reduce((a, k) => a + (q.inv[k] || 0), 0);
+        o = souls.filter((q) => q !== s && !q.isChild() && (s.par.includes(q.id) || s.kin.includes(q.id)) && fed(q) > 2 && md(s, q) <= 60).sort((a, b) => md(s, a) - md(s, b))[0] || o;
+      }
       if (!o || md(s, o) > 30) o = souls.filter((q) => q !== s && !q.isInfant()).sort((a, b) => (s.kin.includes(b.id) - s.kin.includes(a.id)) || md(s, a) - md(s, b))[0];
       if (!o || task.t > 100) { task.done = true; return; }
       if (md(s, o) <= 1 && Math.abs(o.y - s.y) <= 1) {

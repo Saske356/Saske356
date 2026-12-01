@@ -147,9 +147,9 @@ export function wanderers() {
       const w = Soul.create({ x, y: yy, z: zz, age: 16 + Math.random() * 8, genes: randomGenes(sex) });
       const k = slots[Math.floor(Math.random() * slots.length)];
       w.ge.head = k; w.ge.body = k; w.hunger = 0.4; w.stranger = true;
-      w.remember("Я пришёл издалека. Здесь живут люди.");
+      w.remember(sex === 1 ? "Я пришла издалека. Здесь живут люди." : "Я пришёл издалека. Здесь живут люди.");
       archive(w);
-      chronicle(`Издалека пришёл ${sex === 1 ? "чужая женщина" : "чужой мужчина"} — ${w.name}.`, true);
+      chronicle(`Издалека ${sex === 1 ? "пришла чужая женщина" : "пришёл чужой мужчина"} — ${w.name}.`, true);
       return;
     }
     return;
