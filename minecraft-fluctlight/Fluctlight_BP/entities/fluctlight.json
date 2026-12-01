@@ -4,7 +4,23 @@
     "description": {
       "identifier": "fl:fluctlight",
       "is_spawnable": true,
-      "is_summonable": true
+      "is_summonable": true,
+      "properties": {
+        "fl:look": {
+          "type": "int",
+          "range": [
+            0,
+            47
+          ],
+          "default": 0,
+          "client_sync": true
+        },
+        "fl:walk": {
+          "type": "bool",
+          "default": false,
+          "client_sync": true
+        }
+      }
     },
     "component_groups": {
       "fl:seed": {
@@ -47,7 +63,9 @@
     "components": {
       "minecraft:type_family": {
         "family": [
-          "fluctlight"
+          "fluctlight",
+          "villager",
+          "mob"
         ]
       },
       "minecraft:physics": {

@@ -7,13 +7,25 @@
         "default": "entity_alphatest"
       },
       "textures": {
-        "default": "textures/entity/fl_beast"
+        "k0": "textures/entity/beasts/kind_0",
+        "k1": "textures/entity/beasts/kind_1",
+        "k2": "textures/entity/beasts/kind_2",
+        "k3": "textures/entity/beasts/kind_3"
       },
       "geometry": {
         "default": "geometry.fl_beast"
       },
+      "animations": {
+        "walk": "animation.fl.beast_walk"
+      },
+      "scripts": {
+        "animate": [
+          "walk"
+        ],
+        "scale": "query.property('fl:kind') == 2 ? 0.55 : (query.property('fl:kind') == 1 ? 1.2 : 1.0)"
+      },
       "render_controllers": [
-        "controller.render.default"
+        "controller.render.fl_beast"
       ]
     }
   }

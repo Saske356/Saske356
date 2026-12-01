@@ -6,17 +6,20 @@
 //  Никаких правил поведения — только веса.
 // =====================================================================
 
-export const NIN = 58;            // сигналы органов чувств
-export const NH = 16;             // глубинные нейроны (и память о прошлом шаге)
-export const NM = 14;             // движения тела
-export const NSP = 9;             // голос: тишина + 8 звуков
+export const NIN = 72;            // сигналы органов чувств
+export const NH = 32;             // глубинные нейроны (и память о прошлом шаге)
+export const NM = 15;             // движения тела
+export const NSP = 17;            // голос: тишина + 16 звуков
+export const DIMS = { NIN, NH, NM, NSP };
+// размеры мозга прошлой версии (v3) — для переноса старых разумов
+export const DIMS_V3 = { NIN: 58, NH: 16, NM: 14, NSP: 9 };
 export const NOUT = NM + NSP;
 export const NX = NIN + NH + 1;   // вход глубинного слоя: чувства + прошлое состояние + смещение
 export const NU = NIN + NH + 1;   // вход обучаемого слоя: чувства + глубинные нейроны + смещение
 const S1 = NH * NX, S2 = NOUT * NU, SV = NU;
 export const NW = S1 + S2 + SV;
 const O2 = S1, OV = S1 + S2;
-const GAMMA = 0.95, LAMBDA = 0.85, ENTROPY = 0.6;
+const GAMMA = 0.95, LAMBDA = 0.85, ENTROPY = 0.6, FADE = 0.005;
 
 const gauss = () => {
   let u = 0;
@@ -73,7 +76,8 @@ export function think(brain, sens, bias, temp) {
     const o = O2 + k * NU;
     let s = 0;
     for (let i = 0; i < NU; i++) s += w[o + i] * u[i];
-    z[k] = s + (k < NM ? bias[k] : 0);
+    s += (k < NM ? bias[k] : 0);
+    z[k] = s > 8 ? 8 : s < -8 ? -8 : s; // уверенность выбора ограничена — мозг не «каменеет»
   }
   let V = 0;
   for (let i = 0; i < NU; i++) V += w[OV + i] * u[i];
@@ -100,7 +104,9 @@ export function learn(brain, tr, r, Vnext, lr) {
   let d = r + GAMMA * Vnext - tr.V;
   d = d > 2 ? 2 : d < -2 ? -2 : d;
   const la = lr * d, lv = lr * 2 * d;
-  for (let i = 0; i < S2; i++) { const v = w[O2 + i] + la * eA[i]; w[O2 + i] = v > 6 ? 6 : v < -6 ? -6 : v; }
+  // неподкреплённые связи медленно угасают (как у живых нейронов)
+  const keep = 1 - lr * FADE;
+  for (let i = 0; i < S2; i++) { const v = (w[O2 + i] + la * eA[i]) * keep; w[O2 + i] = v > 3 ? 3 : v < -3 ? -3 : v; }
   for (let i = 0; i < SV; i++) { const v = w[OV + i] + lv * eV[i]; w[OV + i] = v > 10 ? 10 : v < -10 ? -10 : v; }
   // энтропия: поведение не каменеет в одном действии
   let H = 0;
@@ -134,9 +140,36 @@ export function packW(w) {
   }
   return s;
 }
-export function unpackW(s) {
-  if (typeof s !== "string" || s.length < NW * 2) return randomWeights();
-  const w = new Float32Array(NW);
-  for (let i = 0; i < NW; i++) w[i] = (ALPH.indexOf(s[i * 2]) * 64 + ALPH.indexOf(s[i * 2 + 1])) / 4095 * 20 - 10;
+function decode(s, n) {
+  const w = new Float32Array(n);
+  for (let i = 0; i < n; i++) w[i] = (ALPH.indexOf(s[i * 2]) * 64 + ALPH.indexOf(s[i * 2 + 1])) / 4095 * 20 - 10;
+  return w;
+}
+const sizeOf = (d) => d.NH * (d.NIN + d.NH + 1) + (d.NM + d.NSP) * (d.NIN + d.NH + 1) + (d.NIN + d.NH + 1);
+// Старые разумы не теряются: веса прошлой версии переносятся в новый, больший мозг.
+// sensMap: индекс старого чувства -> индекс нового.
+export function unpackW(s, dims = DIMS, sensMap = (i) => i) {
+  if (typeof s !== "string") return randomWeights();
+  if (dims.NIN === NIN && dims.NH === NH && dims.NM === NM && dims.NSP === NSP) {
+    return s.length >= NW * 2 ? decode(s, NW) : randomWeights();
+  }
+  const n0 = sizeOf(dims);
+  if (s.length < n0 * 2) return randomWeights();
+  const o = decode(s, n0), w = randomWeights();
+  const NX0 = dims.NIN + dims.NH + 1, NU0 = NX0, S10 = dims.NH * NX0, S20 = (dims.NM + dims.NSP) * NU0;
+  // новые нейроны и связи остаются случайными и слабыми — они «дорастают»
+  const colMap = (i) => (i < dims.NIN ? sensMap(i) : i < dims.NIN + dims.NH ? NIN + (i - dims.NIN) : NX - 1);
+  for (let j = 0; j < dims.NH; j++) {
+    for (let i = 0; i < NIN + NH; i++) w[j * NX + i] *= 0.3;
+    for (let i = 0; i < NX0; i++) w[j * NX + colMap(i)] = o[j * NX0 + i];
+  }
+  const rowMap = (k) => (k < dims.NM ? k : NM + (k - dims.NM));
+  for (let k = 0; k < dims.NM + dims.NSP; k++) {
+    const r = rowMap(k);
+    for (let i = 0; i < NU; i++) w[O2 + r * NU + i] *= 0.2;
+    for (let i = 0; i < NU0; i++) w[O2 + r * NU + colMap(i)] = o[S10 + k * NU0 + i];
+  }
+  for (let i = 0; i < NU; i++) w[OV + i] *= 0.2;
+  for (let i = 0; i < NU0; i++) w[OV + colMap(i)] = o[S10 + S20 + i];
   return w;
 }

@@ -3,47 +3,68 @@
 //  Душа не знает, что она душа. Для неё это просто жизнь.
 // =====================================================================
 import * as NN from "./nn.js";
-import { Z, T, TN, W, D, get, set, solid, lit, sheltered, isNight, I, inside, standable, surfaceY, exposed } from "./grid.js";
+import { Z, T, TN, W, D, get, set, solid, lit, sheltered, isNight, I, inside, standable, surfaceY, exposed, nearType, KINDS, CMD_DEFS, NSYM, creatureMove } from "./grid.js";
 
 // Общее состояние мира душ (сохраняется)
 export const M = {
   souls: new Map(), nextId: 1, year: 0, births: 0, maxGen: 1,
   deaths: {}, chronicle: [], firsts: {}, cmds: [], syl: [], lang: [], flags: {}, events: [],
+  people: {},   // архив всех людей, когда-либо живших (для родословной)
+  hist: [],     // летопись в числах: по годам
+  trade: {},    // что люди отдают чужим и что получают взамен
 };
-export const hooks = { onCommand: null, onChronicle: null };
+export const hooks = { onCommand: null, onChronicle: null, onUtter: null, onHitGod: null };
 
 export function chronicle(text, loud = false) {
   M.chronicle.push({ y: Math.floor(M.year), t: text });
   if (M.chronicle.length > 150) M.chronicle.splice(0, M.chronicle.length - 150);
   if (hooks.onChronicle) hooks.onChronicle(text, loud);
 }
-function first(key, text) {
+export function first(key, text) {
   if (M.firsts[key]) return false;
   M.firsts[key] = { y: Math.floor(M.year), t: text };
   chronicle("§6Впервые:§f " + text, true);
   return true;
 }
 
-export const ACT = ["идти вперёд", "идти налево", "идти направо", "идти назад", "ломать", "ставить", "собирать", "есть", "бить", "дарить", "мастерить", "выбрать вещь", "отдыхать", "сблизиться"];
+export const ACT = ["идти вперёд", "идти налево", "идти направо", "идти назад", "ломать", "ставить", "собирать", "есть", "бить", "дарить", "мастерить", "выбрать вещь", "отдыхать", "сблизиться", "писать"];
 // индексы действий
-const A_FWD = 0, A_LEFT = 1, A_RIGHT = 2, A_BACK = 3, A_BREAK = 4, A_PLACE = 5, A_USE = 6, A_EAT = 7, A_HIT = 8, A_GIVE = 9, A_CRAFT = 10, A_SEL = 11, A_REST = 12, A_MATE = 13;
+const A_FWD = 0, A_LEFT = 1, A_RIGHT = 2, A_BACK = 3, A_BREAK = 4, A_PLACE = 5, A_USE = 6, A_EAT = 7, A_HIT = 8, A_GIVE = 9, A_CRAFT = 10, A_SEL = 11, A_REST = 12, A_MATE = 13, A_WRITE = 14;
 const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // С, В, Ю, З
 
-export const ITEMS = ["berries", "apple", "meat", "cooked_meat", "wheat", "bread", "seeds", "sapling", "wood", "planks", "stone", "dirt", "sand", "coal", "iron_ore", "iron", "torch", "stone_tool", "iron_sword"];
-export const ITEM_RU = { berries: "ягоды", apple: "яблоко", meat: "сырое мясо", cooked_meat: "жареное мясо", wheat: "пшеница", bread: "хлеб", seeds: "семена", sapling: "саженец", wood: "бревно", planks: "доски", stone: "камень", dirt: "земля", sand: "песок", coal: "уголь", iron_ore: "железная руда", iron: "железо", torch: "факел", stone_tool: "каменная кирка", iron_sword: "железный меч" };
-const FOOD = { cooked_meat: 0.5, bread: 0.4, meat: 0.22, apple: 0.18, berries: 0.15, wheat: 0.06 };
-const PLACE = { dirt: T.GROUND, planks: T.PLANKS, stone: T.COBBLE, wood: T.LOG, sand: T.SAND, torch: T.TORCH };
-// Тайные рецепты мира (души их не знают — только пробуют)
+export const ITEM_RU = {
+  berries: "ягоды", apple: "яблоко", meat: "сырое мясо", cooked_meat: "жареное мясо", wheat: "пшеница", bread: "хлеб", elixir: "эликсир",
+  seeds: "семена", sapling: "саженец", wood: "бревно", planks: "доски", sticks: "палки", stone: "камень", dirt: "земля", sand: "песок",
+  coal: "уголь", iron_ore: "железная руда", iron: "железо", hide: "шкура", torch: "факел", stone_tool: "каменная кирка",
+  wooden_sword: "деревянный меч", stone_sword: "каменный меч", iron_sword: "железный меч", leather_armor: "кожаная броня", iron_armor: "железная броня",
+  furnace: "печь", glass: "стекло", door: "дверь", bed: "лежанка", book: "чистая книга", written_book: "исписанная книга",
+};
+export const ITEMS = Object.keys(ITEM_RU);
+const FOOD = { cooked_meat: 0.5, bread: 0.4, meat: 0.22, apple: 0.18, berries: 0.15, wheat: 0.06, elixir: 0.1 };
+const PLACE = { dirt: T.GROUND, planks: T.PLANKS, stone: T.COBBLE, wood: T.LOG, sand: T.SAND, torch: T.TORCH, furnace: T.FURNACE, glass: T.GLASS, door: T.DOOR, bed: T.BED };
+const WEAPON = { iron_sword: 5, stone_sword: 3, wooden_sword: 2, stone_tool: 1.5 };
+// Тайные рецепты мира (души их не знают — только пробуют). fire — нужен огонь рядом, furnace — печь рядом.
 const RECIPES = [
   { id: "planks", in: { wood: 1 }, out: { planks: 4 } },
-  { id: "torch", in: { planks: 1, coal: 1 }, out: { torch: 4 } },
-  { id: "stone_tool", in: { planks: 2, stone: 3 }, out: { stone_tool: 1 } },
-  { id: "iron", in: { iron_ore: 1, coal: 1 }, out: { iron: 1 } },
-  { id: "iron_sword", in: { planks: 1, iron: 2 }, out: { iron_sword: 1 } },
+  { id: "sticks", in: { planks: 2 }, out: { sticks: 4 } },
+  { id: "torch", in: { sticks: 1, coal: 1 }, out: { torch: 4 } },
+  { id: "stone_tool", in: { sticks: 2, stone: 3 }, out: { stone_tool: 1 } },
+  { id: "wooden_sword", in: { sticks: 1, planks: 2 }, out: { wooden_sword: 1 } },
+  { id: "stone_sword", in: { sticks: 1, stone: 2 }, out: { stone_sword: 1 } },
+  { id: "furnace", in: { stone: 8 }, out: { furnace: 1 } },
+  { id: "iron", in: { iron_ore: 1, coal: 1 }, out: { iron: 1 }, furnace: true },
+  { id: "glass", in: { sand: 1, coal: 1 }, out: { glass: 1 }, furnace: true },
+  { id: "iron_sword", in: { sticks: 1, iron: 2 }, out: { iron_sword: 1 } },
+  { id: "iron_armor", in: { iron: 5 }, out: { iron_armor: 1 } },
+  { id: "leather_armor", in: { hide: 4 }, out: { leather_armor: 1 } },
+  { id: "door", in: { planks: 6 }, out: { door: 2 } },
+  { id: "bed", in: { planks: 3, hide: 3 }, out: { bed: 1 } },
+  { id: "book", in: { hide: 1, planks: 1 }, out: { book: 1 } },
   { id: "bread", in: { wheat: 3 }, out: { bread: 1 } },
-  { id: "cooked_meat", in: { meat: 1, coal: 1 }, out: { cooked_meat: 1 } },
+  { id: "cooked_meat", in: { meat: 1, coal: 1 }, out: { cooked_meat: 1 }, fireFree: "coal" },
+  { id: "elixir", in: { berries: 3, wheat: 1 }, out: { elixir: 1 }, fire: true },
 ];
-const RECIPE_RU = { planks: "доски из брёвен", torch: "факелы", stone_tool: "каменную кирку", iron: "выплавку железа", iron_sword: "железный меч", bread: "хлеб", cooked_meat: "жарку мяса" };
+const RECIPE_RU = { planks: "доски из брёвен", sticks: "палки", torch: "факелы", stone_tool: "каменную кирку", wooden_sword: "деревянный меч", stone_sword: "каменный меч", furnace: "печь", iron: "выплавку железа", glass: "стекло", iron_sword: "железный меч", iron_armor: "железную броню", leather_armor: "кожаную броню", door: "двери", bed: "лежанку", book: "книгу", bread: "хлеб", cooked_meat: "жарку мяса", elixir: "эликсир (восстанавливает ману)" };
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -57,7 +78,8 @@ export const genName = () => pick(SYL1) + pick(SYL2) + (Math.random() < 0.35 ? p
 //  Гены — всё случайно, без «баланса»
 // ---------------------------------------------------------------------
 const DRIVES = ["food", "pain", "fear", "cur", "soc", "emp", "agr", "att", "lib"];
-export const DRIVE_RU = { food: "голод", pain: "боль", fear: "страх темноты", cur: "любопытство", soc: "тяга к людям", emp: "сочувствие", agr: "агрессия", att: "привязанность к семье", lib: "тяга к близости" };
+export const DRIVE_RU = { food: "голод", pain: "боль", fear: "страх темноты", cur: "любопытство", soc: "тяга к людям", emp: "сочувствие", agr: "агрессия", att: "привязанность к семье", lib: "тяга к близости", mag: "дар маны" };
+export const look = (g) => (g.sex || 0) * 24 + (g.skin || 0) * 6 + (g.hair || 0);
 export function randomGenes() {
   const g = {};
   for (const k of DRIVES) g[k] = Math.random();
@@ -65,6 +87,10 @@ export function randomGenes() {
   g.lr = rnd(0.002, 0.03);     // как быстро учится
   g.life = rnd(40, 90);        // сколько лет отпущено телу
   g.rx = { eat: rnd(0, 3), use: rnd(0, 3), flee: rnd(0, 2), rest: rnd(0, 2), mate: rnd(0, 3) }; // врождённые рефлексы
+  g.mag = Math.random();       // дар маны
+  g.sex = Math.random() < 0.5 ? 0 : 1;          // 0 — мужчина, 1 — женщина
+  g.skin = Math.floor(Math.random() * 4);       // цвет кожи
+  g.hair = Math.floor(Math.random() * 6);       // цвет волос
   g.iw = NN.randomWeights();   // врождённое устройство мозга
   return g;
 }
@@ -77,6 +103,10 @@ export function childGenes(a, b) {
   g.life = mut(mix("life"), 4, 20, 140);
   g.rx = {};
   for (const k of ["eat", "use", "flee", "rest", "mate"]) g.rx[k] = mut(Math.random() < 0.5 ? (a.rx[k] ?? 1) : (b.rx[k] ?? 1), 0.2, 0, 4);
+  g.mag = mut(mix("mag") ?? Math.random(), 0.08, 0, 1);
+  g.sex = Math.random() < 0.5 ? 0 : 1;
+  g.skin = Math.random() < 0.05 ? Math.floor(Math.random() * 4) : (mix("skin") ?? 0);
+  g.hair = Math.random() < 0.05 ? Math.floor(Math.random() * 6) : (mix("hair") ?? 0);
   g.iw = NN.mutateWeights(a.iw, b.iw);
   return g;
 }
@@ -98,12 +128,16 @@ export class Soul {
       stats: { kills: 0, beasts: 0, shades: 0, gifts: 0, got: 0, crafts: 0, placed: 0, broken: 0, cmds: 0, kids: 0, ate: 0 },
       known: {}, visit: [], act: new Float32Array(NN.NM), pain: 0, rAcc: 0, lastR: 0, mood: 0,
       mate: null, preg: null, brk: null, lastAttacker: null, born: M.year, tr: null, lastA: 12,
+      mana: 0, shield: 0, books: [], utt: [], readQ: [],
     });
     M.souls.set(s.id, s);
     M.maxGen = Math.max(M.maxGen, s.gen);
+    archive(s);
     return s;
   }
 
+  maxMana() { return 5 + (this.ge.mag ?? 0.5) * 25; }
+  sex() { return this.ge.sex ?? 0; }
   remember(t) { this.mem.push(`[${Math.floor(M.year)}] ${t}`); if (this.mem.length > 10) this.mem.shift(); }
   isInfant() { return this.age < 1; }
   isChild() { return this.age < 12; }
@@ -121,6 +155,8 @@ export class Soul {
     return true;
   }
   hurt(dmg, attacker, cause) {
+    if (this.inv.iron_armor) dmg *= 0.6; else if (this.inv.leather_armor) dmg *= 0.8;
+    if (this.shield > 0) dmg *= 0.5;
     this.hp -= dmg; this.pain += dmg;
     if (attacker) this.lastAttacker = attacker.id;
     this.deathCause = cause;
@@ -128,6 +164,14 @@ export class Soul {
   }
 }
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
+// архив людей для родословной (живые и умершие)
+export function archive(s, extra) {
+  const r = M.people[s.id] || (M.people[s.id] = { n: s.name, x: s.ge.sex ?? 0, p: s.par.slice(), b: Math.floor(s.born ?? M.year), g: s.gen });
+  r.n = s.name;
+  if (extra) Object.assign(r, extra);
+  const ids = Object.keys(M.people);
+  if (ids.length > 4000) for (const id of ids.slice(0, ids.length - 4000)) if (!M.souls.has(+id)) delete M.people[id];
+}
 
 // ---------------------------------------------------------------------
 //  Органы чувств → входы мозга
@@ -174,30 +218,39 @@ function sense(s, souls) {
   const fs = whoAt(souls, fx, fy, fz);
   v[23] = fs && fs !== s ? 1 : 0;
   v[24] = whoAt(Z.beasts, fx, fy, fz) ? 1 : 0;
-  v[25] = whoAt(Z.shades, fx, fy, fz) ? 1 : 0;
+  v[25] = whoAt(Z.shades, fx, fy, fz) || whoAt(Z.mobs, fx, fy, fz) || whoAt(Z.beasts.filter((b) => KINDS[b.kind || 0].predator), fx, fy, fz) ? 1 : 0;
   v[26] = fs && s.kin.includes(fs.id) ? 1 : 0;
   const f = foodSpot(s); if (f) v.set(rel(s, f[0], f[1]), 27);
-  const o = nearest(s, souls, 16, (q) => !q.isInfant() || s.kids.includes(q.id)); if (o) v.set(rel(s, o.x, o.z), 30);
-  const sh = nearest(s, Z.shades, 12); if (sh) v.set(rel(s, sh.x, sh.z), 33);
+  // взрослый чувствует ближайшего взрослого другого пола, остальные — просто ближайшего человека
+  const mateC = !s.isChild() ? nearest(s, souls, 24, (q) => !q.isChild() && q.sex() !== s.sex()) : null;
+  const o = mateC || nearest(s, souls, 16, (q) => !q.isInfant() || s.kids.includes(q.id)); if (o) v.set(rel(s, o.x, o.z), 30);
+  s._mateNear = mateC ? v[32] : 0;
+  const sh = nearest(s, [...Z.shades, ...Z.mobs], 12); if (sh) v.set(rel(s, sh.x, sh.z), 33);
   const b = nearest(s, Z.beasts, 16); if (b) v.set(rel(s, b.x, b.z), 36);
   const inv = s.inv;
   let food = 0; for (const k in FOOD) food += inv[k] || 0;
   v[39] = Math.min(1, food / 5); v[40] = Math.min(1, ((inv.wood || 0) + (inv.planks || 0)) / 8); v[41] = Math.min(1, (inv.stone || 0) / 8);
-  v[42] = Math.min(1, ((inv.seeds || 0) + (inv.sapling || 0)) / 4); v[43] = inv.iron_sword ? 1 : inv.stone_tool ? 0.5 : 0; v[44] = Math.min(1, ((inv.torch || 0) + (inv.coal || 0)) / 4);
+  v[42] = Math.min(1, ((inv.seeds || 0) + (inv.sapling || 0)) / 4); v[43] = inv.iron_sword ? 1 : inv.stone_sword ? 0.7 : inv.wooden_sword || inv.stone_tool ? 0.4 : 0; v[44] = Math.min(1, ((inv.torch || 0) + (inv.coal || 0)) / 4);
   v[45] = s.sel && FOOD[s.sel] ? 1 : 0; v[46] = s.sel && (PLACE[s.sel] !== undefined || s.sel === "seeds" || s.sel === "sapling") ? 1 : 0;
   v[47] = s.sel && RECIPES.some((r) => r.in[s.sel]) ? 1 : 0;
   if (s.heardAge <= 2 && s.heard >= 0) v[48 + s.heard] = 1;
-  v[56] = s.said.length ? (s.said[s.said.length - 1] + 1) / 9 : 0;
-  v[57] = s.said.length > 1 ? (s.said[s.said.length - 2] + 1) / 9 : 0;
+  const sd = s.said.filter((x) => x >= 0);
+  v[64] = sd.length ? (sd[sd.length - 1] + 1) / (NSYM + 1) : 0;
+  v[65] = sd.length > 1 ? (sd[sd.length - 2] + 1) / (NSYM + 1) : 0;
+  v[66] = !s.isChild() && souls.some((q) => q !== s && !q.isChild() && q.sex() !== s.sex() && Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 1 && Math.abs(q.y - s.y) <= 1) ? 1 : 0;
+  const god = nearest(s, Z.gods, 12); if (god) v.set(rel(s, god.x, god.z), 67);
+  v[70] = s.mana / s.maxMana();
+  v[71] = get(fx, fy, fz) === T.LECTERN ? 1 : 0;
   return v;
 }
 
 // ---------------------------------------------------------------------
 //  Один шаг жизни
 // ---------------------------------------------------------------------
-export function soulStep(s, souls, byId) {
+export function soulStep(s, souls, byId, lazy = false) {
   s.age += 1 / 240;
-  M.year = Math.max(M.year, 0);
+  s.mana = Math.min(s.maxMana(), (s.mana || 0) + 0.01 + (s.ge.mag ?? 0.5) * 0.02);
+  if (s.shield > 0) s.shield--;
   // тело
   if (s.isInfant()) {
     const parentNear = s.par.some((pid) => { const p = byId.get(pid); return p && Math.abs(p.x - s.x) + Math.abs(p.z - s.z) <= 2; });
@@ -224,6 +277,9 @@ export function soulStep(s, souls, byId) {
   const smell = sens[29];
   if (s.smell !== undefined) raw += (smell - s.smell) * 3 * s.hunger * (0.3 + g.food);
   s.smell = smell;
+  // врождённое: взрослому приятно приближаться к человеку другого пола (сила — от гена близости)
+  if (s._mateNearPrev !== undefined && s._mateNear && s._mateNearPrev) raw += (s._mateNear - s._mateNearPrev) * 3 * g.lib * (1 - s.hunger * 0.5);
+  s._mateNearPrev = s._mateNear;
   raw -= s.hunger * s.hunger * 0.04 * (0.3 + g.food);
   raw -= s.pain * 0.5 * (0.2 + g.pain);
   raw -= s.fatigue * s.fatigue * 0.025;
@@ -236,6 +292,14 @@ export function soulStep(s, souls, byId) {
   s.lastR = raw; s.rAcc = 0; s.pain *= 0.5;
   s.mood = s.mood * 0.97 + r * 0.03;
 
+  // чтение: книга звучит в голове, звук за звуком
+  if (s.readQ && s.readQ.length) { s.heard = s.readQ.shift(); s.heardAge = 0; s.heardFrom = -2; }
+  // экономия: далёкие от Наблюдателя души думают через шаг и продолжают начатое
+  if (lazy && (Z.step & 1)) {
+    s.lastR = raw; s.rAcc = 0; s.pain *= 0.5;
+    if (s.lastA <= A_BACK || s.lastA === A_REST) doAction(s, s.lastA, souls, byId);
+    return;
+  }
   // ---- мысль ----
   const bias = new Float32Array(NN.NM);
   const hasFood = sens[39] > 0;
@@ -243,7 +307,7 @@ export function soulStep(s, souls, byId) {
   bias[A_USE] = g.rx.use * sens[11];
   if (sens[35] > 0.2) bias[A_BACK] += g.rx.flee * sens[35] * 2;
   bias[A_REST] = g.rx.rest * s.fatigue * s.fatigue;
-  if (sens[23] && !s.isChild()) bias[A_MATE] = (g.rx.mate || 0) * g.lib;
+  if (sens[66] && !s.isChild()) bias[A_MATE] = (g.rx.mate || 0) * g.lib; // влечение к человеку другого пола перед собой
   const prev = s.tr;
   const tr = NN.think(s.brain, sens, bias, g.temp);
   NN.learn(s.brain, prev, r, tr.V, g.lr);
@@ -261,7 +325,10 @@ export function soulStep(s, souls, byId) {
   // ---- голос ----
   s.heardAge++;
   if (tr.aS > 0) speak(s, tr.aS - 1, souls);
-  else if (s.said.length && s.said[s.said.length - 1] !== -1) s.said.push(-1);
+  else {
+    if (s.said.length && s.said[s.said.length - 1] !== -1) s.said.push(-1);
+    if (s.utt.length) { if (hooks.onUtter) hooks.onUtter(s, s.utt); s.utt = []; }
+  }
   if (s.said.length > 10) s.said.splice(0, s.said.length - 10);
 
   // ---- действие ----
@@ -269,20 +336,43 @@ export function soulStep(s, souls, byId) {
   think(s, r, night);
 }
 
+export const CTX = ["еда", "тень", "голод", "боль", "ночь", "ты", "родной", "зверь", "хорошо", "страшно", "устал", "Бог", "дерево", "камень", "огонь", "дом", "вода", "малыш", "держи", "люблю"];
+export function contexts(s, souls) {
+  const c = new Set();
+  const n = (list, r) => list.some((x) => x !== s && Math.abs(x.x - s.x) + Math.abs(x.z - s.z) <= r);
+  const f = foodSpot(s); if (f && Math.abs(f[0] - s.x) + Math.abs(f[1] - s.z) <= 3) c.add("еда");
+  if (n(Z.shades, 6) || n(Z.mobs, 6)) c.add("тень");
+  if (s.hunger > 0.7) c.add("голод");
+  if (s.pain > 1) c.add("боль");
+  if (isNight()) c.add("ночь");
+  const [fx, fy, fz] = front(s);
+  const fsoul = whoAt(souls, fx, fy, fz);
+  if (fsoul && fsoul !== s) { c.add("ты"); if (s.kin.includes(fsoul.id)) c.add("родной"); if (fsoul.isInfant()) c.add("малыш"); }
+  if (n(Z.beasts, 4)) c.add("зверь");
+  if (s.lastR > 0.15) c.add("хорошо");
+  if (s.lastR < -0.15 && (n(Z.shades, 8) || n(Z.mobs, 8) || s.pain > 0.5)) c.add("страшно");
+  if (s.fatigue > 0.75) c.add("устал");
+  if (n(Z.gods, 6)) c.add("Бог");
+  const ft = get(fx, fy, fz);
+  if (ft === T.LOG || ft === T.LEAVES) c.add("дерево");
+  if (ft === T.STONE || ft === T.COBBLE) c.add("камень");
+  if (nearType(s.x, s.y, s.z, T.TORCH, 2)) c.add("огонь");
+  if (sheltered(s.x, s.y, s.z)) c.add("дом");
+  if (ft === T.WATER || get(fx, fy - 1, fz) === T.WATER) c.add("вода");
+  if (s.lastA === A_GIVE) c.add("держи");
+  if (s.lastA === A_MATE) c.add("люблю");
+  return [...c];
+}
 function speak(s, sym, souls) {
   s.said.push(sym);
+  s.utt.push(sym);
+  if (s.utt.length > 8) s.utt.shift();
   for (const o of souls) if (o !== s && Math.abs(o.x - s.x) + Math.abs(o.z - s.z) <= 6) { o.heard = sym; o.heardAge = 0; o.heardFrom = s.id; }
-  // статистика языка: в какой ситуации звучит этот звук
+  // статистика языка: в какой ситуации звучит этот звук (и как часто бывает каждая ситуация вообще)
   const L = M.lang[sym] || (M.lang[sym] = { n: 0, c: {} });
-  L.n++;
-  const ctx = [];
-  if (Z.shades.some((x) => Math.abs(x.x - s.x) + Math.abs(x.z - s.z) <= 6)) ctx.push("тень рядом");
-  const f = foodSpot(s); if (f && Math.abs(f[0] - s.x) + Math.abs(f[1] - s.z) <= 3) ctx.push("еда рядом");
-  if (s.hunger > 0.7) ctx.push("голод");
-  if (s.pain > 1) ctx.push("боль");
-  if (isNight()) ctx.push("ночь");
-  if (s.tr && s.tr.u[23]) ctx.push("перед кем-то");
-  for (const c of ctx) L.c[c] = (L.c[c] || 0) + 1;
+  const B = M.langBase || (M.langBase = { n: 0, c: {} });
+  L.n++; B.n++;
+  for (const c of contexts(s, souls)) { L.c[c] = (L.c[c] || 0) + 1; B.c[c] = (B.c[c] || 0) + 1; }
   // тайные команды мира
   for (const c of M.cmds) {
     const n = c.seq.length;
@@ -295,6 +385,9 @@ function speak(s, sym, souls) {
 
 function runCommand(s, c, souls) {
   const [fx, fy, fz] = front(s);
+  const def = cmdDef(c.id);
+  if ((s.mana || 0) < def.mana) { s.fatigue = Math.min(1, s.fatigue + 0.15); s.th = "Голова закружилась... сил не хватило."; return; }
+  s.mana -= def.mana;
   s.stats.cmds++;
   s.known["cmd:" + c.id] = (s.known["cmd:" + c.id] || 0) + 1;
   s.rAcc += 1.5 * s.ge.cur;
@@ -302,8 +395,22 @@ function runCommand(s, c, souls) {
     case "light": if (get(fx, fy, fz) === T.AIR) set(fx, fy, fz, T.TORCH); else if (get(fx, fy + 1, fz) === T.AIR) set(fx, fy + 1, fz, T.TORCH); break;
     case "heal": s.hp = Math.min(20, s.hp + 8); s.rAcc += 1; break;
     case "bloom": if (get(fx, fy, fz) === T.AIR && solid(get(fx, fy - 1, fz))) { set(fx, fy - 1, fz, T.GROUND); set(fx, fy, fz, T.BUSH); } break;
-    case "smite": { const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz); if (v) { if (v.hurt) v.hurt(8, s, "murder"); else v.hp -= 8; } break; }
+    case "smite": { const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz) || whoAt(Z.mobs, fx, fy, fz); if (v) { if (v.real) { if (hooks.onHitMob) hooks.onHitMob(s, v, 8); } else if (v.hurt) v.hurt(8, s, "murder"); else v.hp -= 8; } break; }
     case "stone": if (get(fx, fy, fz) === T.AIR) set(fx, fy, fz, T.COBBLE); break;
+    case "water": if (get(fx, fy, fz) === T.AIR && solid(get(fx, fy - 1, fz))) set(fx, fy, fz, T.WATER); break;
+    case "fire": {
+      const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz);
+      if (v) { if (v.hurt) v.hurt(5, s, "murder"); else v.hp -= 6; }
+      if (s.inv.meat) { const n = s.inv.meat; s.take("meat", n); s.give("cooked_meat", n); }
+      break;
+    }
+    case "wind": {
+      const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz);
+      const [dx, dz] = DIRS[s.dir];
+      if (v) for (let k = 0; k < 3; k++) { if (v.hurt) { if (!solid(get(v.x + dx, v.y, v.z + dz)) && !solid(get(v.x + dx, v.y + 1, v.z + dz))) { v.x += dx; v.z += dz; } } else creatureMove(v, dx, dz); }
+      break;
+    }
+    case "shield": s.shield = 240; break;
   }
   const words = c.seq.map((i) => M.syl[i]).join("-");
   s.remember(`Я сказал «${words}»... и случилось чудо.`);
@@ -311,13 +418,12 @@ function runCommand(s, c, souls) {
   if (!c.found) { c.found = true; c.by = s.name; c.y = Math.floor(M.year); chronicle(`§d${s.name} случайно произнёс «${words}» — и мир откликнулся: ${cmdDef(c.id).d}.`, true); }
   if (hooks.onCommand) hooks.onCommand(s, c, words);
 }
-import { CMD_DEFS } from "./grid.js";
 const cmdDef = (id) => CMD_DEFS.find((d) => d.id === id);
 
 // ---------------------------------------------------------------------
 //  Действия тела (законы физики, а не поведение)
 // ---------------------------------------------------------------------
-const HARD = { [T.GROUND]: 1, [T.SAND]: 1, [T.GRAVEL]: 1, [T.LEAVES]: 1, [T.FARMLAND]: 1, [T.CROP]: 1, [T.BUSH]: 1, [T.SAPLING]: 1, [T.TORCH]: 1, [T.LOG]: 3, [T.PLANKS]: 2, [T.STONE]: 6, [T.COBBLE]: 6, [T.COAL]: 7, [T.IRON]: 8 };
+const HARD = { [T.GROUND]: 1, [T.SAND]: 1, [T.GRAVEL]: 1, [T.LEAVES]: 1, [T.FARMLAND]: 1, [T.CROP]: 1, [T.BUSH]: 1, [T.SAPLING]: 1, [T.TORCH]: 1, [T.LOG]: 3, [T.PLANKS]: 2, [T.STONE]: 6, [T.COBBLE]: 6, [T.COAL]: 7, [T.IRON]: 8, [T.FURNACE]: 6, [T.GLASS]: 1, [T.DOOR]: 2, [T.BED]: 1, [T.LECTERN]: 2 };
 
 function doAction(s, a, souls, byId) {
   const [fx, fy, fz] = front(s);
@@ -335,13 +441,15 @@ function doAction(s, a, souls, byId) {
     case A_CRAFT: craft(s); break;
     case A_SEL: { const keys = Object.keys(s.inv); if (keys.length) s.sel = keys[(keys.indexOf(s.sel) + 1) % keys.length]; break; }
     case A_REST: {
-      const good = sheltered(s.x, s.y, s.z);
-      s.fatigue = Math.max(0, s.fatigue - (good && isNight() ? 1 / 30 : 1 / 80));
+      const good = sheltered(s.x, s.y, s.z), bed = nearType(s.x, s.y, s.z, T.BED, 1);
+      s.fatigue = Math.max(0, s.fatigue - (good && isNight() ? 1 / 30 : 1 / 80) * (bed ? 1.6 : 1));
+      if (bed) first("bed", `${s.name} уснул на лежанке.`);
       if (s.hunger < 0.7) s.hp = Math.min(20, s.hp + 0.06);
       if (good && isNight()) first("shelter", `${s.name} провёл ночь под крышей, в укрытии.`);
       break;
     }
     case A_MATE: mate(s, fx, fy, fz, souls, byId); break;
+    case A_WRITE: write(s); break;
   }
 }
 
@@ -357,7 +465,7 @@ function move(s) {
   if (fall > 3 && get(nx, ty, nz) !== T.WATER) s.hurt((fall - 3) * 2, null, "fall");
   // как в Minecraft: проходя сквозь спелый куст, ягоды сами собираются
   const bi = I(nx, ty, nz);
-  if (get(nx, ty, nz) === T.BUSH && Z.bushes.get(bi) === 0) { s.give("berries", 3); Z.bushes.set(bi, 120); Z.dirty.add(bi); first("gather", `${s.name} собрал ягоды.`); }
+  if (get(nx, ty, nz) === T.BUSH && Z.bushes.get(bi) === 0) { s.give("berries", 3); Z.bushes.set(bi, 80); Z.dirty.add(bi); first("gather", `${s.name} собрал ягоды.`); }
   const key = I(nx, ty, nz);
   if (!s.visit.includes(key)) { s.visit.push(key); if (s.visit.length > 60) s.visit.shift(); s.rAcc += 0.03 * s.ge.cur; }
 }
@@ -387,6 +495,8 @@ function breakFront(s, fx, fy, fz) {
     [T.TORCH]: () => s.give("torch"), [T.SAPLING]: () => s.give("sapling"),
     [T.CROP]: () => { if (Z.crops.get(i) >= 7) { s.give("wheat", 2); s.give("seeds", 1 + (Math.random() < 0.5 ? 1 : 0)); } else s.give("seeds"); },
     [T.BUSH]: () => { if (Z.bushes.get(i) === 0) s.give("berries", 3); },
+    [T.FURNACE]: () => s.give("furnace"), [T.GLASS]: () => { }, [T.DOOR]: () => s.give("door"), [T.BED]: () => s.give("bed"),
+    [T.LECTERN]: () => { const tx_ = Z.texts.get(i); if (tx_) { s.books.push(tx_.sym); s.give("written_book"); } },
   };
   (drops[t] || (() => { }))();
   set(tx, ty, tz, T.AIR);
@@ -412,6 +522,14 @@ function placeFront(s, fx, fy, fz, souls) {
     if (get(fx, fy, fz) === T.AIR && get(fx, fy - 1, fz) === T.GROUND) { s.take("sapling"); set(fx, fy, fz, T.SAPLING); first("tree", `${s.name} посадил дерево.`); }
     return;
   }
+  if (it === "written_book") {
+    if (get(fx, fy, fz) === T.AIR && !occupied(fx, fy, fz) && s.books.length) {
+      s.take("written_book"); const sym = s.books.shift();
+      set(fx, fy, fz, T.LECTERN); Z.texts.set(I(fx, fy, fz), { sym, by: s.name, y: Math.floor(M.year) });
+      first("library", `${s.name} оставил книгу на подставке — знание можно прочесть.`);
+    }
+    return;
+  }
   const t = PLACE[it];
   if (t === undefined) return;
   let ty = null;
@@ -422,15 +540,23 @@ function placeFront(s, fx, fy, fz, souls) {
   s.take(it); set(fx, ty, fz, t);
   s.stats.placed++;
   if (t === T.TORCH) first("torch", `${s.name} поставил факел — свет во тьме.`);
+  else if (t === T.DOOR) first("door", `${s.name} поставил дверь.`);
+  else if (t === T.FURNACE) first("furnace_place", `${s.name} сложил печь.`);
   else first("build", `${s.name} поставил ${ITEM_RU[it]} своими руками.`);
 }
 
 function useFront(s, fx, fy, fz, souls) {
   const i = I(fx, fy, fz), t = get(fx, fy, fz);
-  if (t === T.BUSH && Z.bushes.get(i) === 0) { s.give("berries", 3); Z.bushes.set(i, 120); Z.dirty.add(i); first("gather", `${s.name} сорвал ягоды.`); return; }
+  if (t === T.BUSH && Z.bushes.get(i) === 0) { s.give("berries", 3); Z.bushes.set(i, 80); Z.dirty.add(i); first("gather", `${s.name} сорвал ягоды.`); return; }
   if (t === T.CROP && Z.crops.get(i) >= 7) {
     s.give("wheat", 2); s.give("seeds", 1 + (Math.random() < 0.5 ? 1 : 0)); set(fx, fy, fz, T.AIR);
     first("harvest", `${s.name} собрал урожай пшеницы.`); return;
+  }
+  if (t === T.LECTERN && Z.texts.get(i)) {
+    s.readQ = Z.texts.get(i).sym.slice();
+    s.rAcc += 0.3 * s.ge.cur;
+    first("reading", `${s.name} прочёл книгу, написанную ${Z.texts.get(i).by}.`);
+    return;
   }
   const o = whoAt(souls, fx, fy, fz);
   if (o && o !== s) {
@@ -448,11 +574,22 @@ function eat(s) {
   s.hunger = Math.max(0, s.hunger - FOOD[it]);
   s.rAcc += (before - s.hunger) * 4 * (0.3 + s.ge.food);
   s.stats.ate++;
+  if (it === "elixir") s.mana = s.maxMana();
   if (it === "cooked_meat") first("eat_cooked", `${s.name} попробовал жареное мясо.`);
 }
 
 function attack(s, fx, fy, fz, souls) {
-  const dmg = 1 + (s.inv.iron_sword ? 5 : s.inv.stone_tool ? 1.5 : 0) + (s.isChild() ? -0.5 : 0);
+  let wpn = 0;
+  for (const [k, v] of Object.entries(WEAPON)) if (s.inv[k] && v > wpn) wpn = v;
+  const dmg = 1 + wpn + (s.isChild() ? -0.5 : 0);
+  if (wpn >= 2) first("weapon", `${s.name} впервые ударил оружием.`);
+  const god = whoAt(Z.gods, fx, fy, fz);
+  if (god) {
+    s.rAcc += dmg * 0.4 * s.ge.agr;
+    if (hooks.onHitGod) hooks.onHitGod(s, god, dmg);
+    first("defy", `${s.name} поднял руку на Бога.`);
+    return;
+  }
   const o = whoAt(souls, fx, fy, fz);
   if (o && o !== s) {
     o.hurt(dmg, s, "murder");
@@ -462,7 +599,20 @@ function attack(s, fx, fy, fz, souls) {
     return;
   }
   const b = whoAt(Z.beasts, fx, fy, fz);
-  if (b) { b.hp -= dmg; s.rAcc += dmg * 0.2 * s.ge.agr; if (b.hp <= 0) { s.give("meat", 2); s.stats.beasts++; first("hunt", `${s.name} убил зверя и добыл мясо.`); } return; }
+  if (b) {
+    b.hp -= dmg; s.rAcc += dmg * 0.2 * s.ge.agr;
+    if (b.hp <= 0) {
+      const K = KINDS[b.kind || 0];
+      if (K.meat) s.give("meat", K.meat);
+      if (K.hide) s.give("hide", K.hide);
+      s.stats.beasts++;
+      if (K.predator) first("wolf", `${s.name} убил волка.`);
+      else first("hunt", `${s.name} убил зверя (${K.name}) и добыл мясо.`);
+    } else if (KINDS[b.kind || 0].predator) s.hurt(2, null, "wolf"); // волк огрызается
+    return;
+  }
+  const mob = whoAt(Z.mobs, fx, fy, fz);
+  if (mob) { s.rAcc += dmg * 0.2 * s.ge.agr; if (hooks.onHitMob) hooks.onHitMob(s, mob, dmg); first("monster", `${s.name} ударил чудовище из внешнего мира.`); return; }
   const sh = whoAt(Z.shades, fx, fy, fz);
   if (sh) { sh.hp -= dmg; s.rAcc += dmg * 0.2 * s.ge.agr; if (sh.hp <= 0) { s.stats.shades++; first("shade", `${s.name} одолел тень.`); } }
 }
@@ -475,16 +625,27 @@ function giveFront(s, fx, fy, fz, souls) {
   o.rAcc += 0.3 * o.ge.soc + (FOOD[it] && o.hunger > 0.5 ? 0.5 : 0);
   s.stats.gifts++; o.stats.got++;
   o.remember(`${s.name} подарил мне ${ITEM_RU[it]}.`);
+  // обмен: если другой недавно дал что-то этому — это сделка
+  s.lastGive = { to: o.id, item: it, step: Z.step };
+  if (o.lastGive && o.lastGive.to === s.id && Z.step - o.lastGive.step <= 12) {
+    const key = `${o.lastGive.item}→${it}`;
+    M.trade[key] = (M.trade[key] || 0) + 1;
+    first("trade", `${o.name} и ${s.name} обменялись: ${ITEM_RU[o.lastGive.item]} на ${ITEM_RU[it]}. Первая сделка.`);
+    o.lastGive = null;
+  }
   first("gift", `${s.name} отдал ${ITEM_RU[it]} — ${o.name}. Первый подарок.`);
 }
 
 function craft(s) {
   if (!s.sel) return;
-  const nearFire = [...Z.torches].some((i) => { const x = i % W, z = Math.floor(i / W) % D; return Math.abs(x - s.x) + Math.abs(z - s.z) <= 2; });
+  const nearFire = nearType(s.x, s.y, s.z, T.TORCH, 2) || nearType(s.x, s.y, s.z, T.FURNACE, 2);
+  const nearFurnace = nearType(s.x, s.y, s.z, T.FURNACE, 2);
   for (const r of RECIPES) {
     if (!r.in[s.sel]) continue;
+    if (r.furnace && !nearFurnace) continue;
+    if (r.fire && !nearFire) continue;
     const ins = { ...r.in };
-    if (r.id === "cooked_meat" && nearFire) delete ins.coal; // мясо жарится у огня
+    if (r.fireFree && nearFire) delete ins[r.fireFree]; // мясо жарится у огня
     if (!Object.entries(ins).every(([k, n]) => (s.inv[k] || 0) >= n)) continue;
     for (const [k, n] of Object.entries(ins)) s.take(k, n);
     for (const [k, n] of Object.entries(r.out)) s.give(k, n);
@@ -496,22 +657,35 @@ function craft(s) {
 }
 
 function mate(s, fx, fy, fz, souls, byId) {
-  const o = whoAt(souls, fx, fy, fz);
+  // сблизиться можно с тем, кто стоит рядом (спереди, сбоку или вплотную), — предпочтительно с человеком другого пола
+  const adj = souls.filter((q) => q !== s && !q.isChild() && Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 1 && Math.abs(q.y - s.y) <= 1);
+  const o = adj.find((q) => q.sex() !== s.sex()) || adj[0] || whoAt(souls, fx, fy, fz);
   if (!o || o === s || s.isChild() || o.isChild()) return;
   s.mate = { id: o.id, step: Z.step };
+  if (o.sex() === s.sex()) { s.rAcc += 0.5 * s.ge.lib * o.ge.soc; return; } // близость без зачатия
   // взаимность: другой тоже недавно тянулся к близости — или сам расположен к этому
-  const willing = (o.mate && Z.step - o.mate.step <= 30) || Math.random() < o.ge.lib * 0.15;
+  const willing = (o.mate && Z.step - o.mate.step <= 60) || Math.random() < 0.15 + o.ge.lib * 0.5;
   if (willing) {
     s.rAcc += 3 * s.ge.lib; o.rAcc += 3 * o.ge.lib;
     s.mate = o.mate = null;
-    const carrier = Math.random() < 0.5 ? s : o, other = carrier === s ? o : s;
-    if (carrier.preg || carrier.hunger > 0.75 || carrier.age > carrier.ge.life * 0.85 || (carrier.lastBirth && M.year - carrier.lastBirth < 1.5)) return;
+    const carrier = s.sex() === 1 ? s : o, other = carrier === s ? o : s;
+    if (carrier.preg || carrier.hunger > 0.85 || carrier.age > carrier.ge.life * 0.85 || (carrier.lastBirth && M.year - carrier.lastBirth < 1.5)) return;
     if (souls.length >= 300) return;
     carrier.preg = { due: Z.step + 72, other: other.id, otherName: other.name, otherGen: other.gen, ge: childGenes(carrier.ge, other.ge) };
     if (!s.kin.includes(o.id)) s.kin.push(o.id);
     if (!o.kin.includes(s.id)) o.kin.push(s.id);
     s.remember(`Я и ${o.name}... мы стали близки.`); o.remember(`Я и ${s.name}... мы стали близки.`);
   }
+}
+
+// Письмо: душа записывает в книгу то, что сама недавно говорила
+function write(s) {
+  if (!s.inv.book) return;
+  const sym = s.said.filter((x) => x >= 0).slice(-8);
+  if (!sym.length) return;
+  s.take("book"); s.give("written_book"); s.books.push(sym);
+  s.rAcc += 0.5 * s.ge.cur;
+  first("writing", `${s.name} впервые записал свои слова в книгу.`);
 }
 
 export function births(souls, byId) {
@@ -528,6 +702,7 @@ export function births(souls, byId) {
     s.remember(`У меня родился ребёнок — ${c.name}.`);
     s.rAcc += 2 * s.ge.att;
     if (M.births === 1) first("birth", `Родился первый ребёнок: ${c.name}, дитя ${s.name} и ${other.name}.`);
+    archive(c);
     byId.set(c.id, c);
   }
 }
@@ -537,6 +712,7 @@ export function deaths(souls, byId) {
   for (const s of dead) {
     M.souls.delete(s.id); byId.delete(s.id);
     const cause = s.deathCause || "unknown";
+    archive(s, { d: Math.floor(M.year), c: cause, k: s.stats.kills, kids: s.stats.kids });
     M.deaths[cause] = (M.deaths[cause] || 0) + 1;
     const killer = s.deathBy && s.deathBy.id ? s.deathBy : null;
     if (cause === "murder" && killer) {

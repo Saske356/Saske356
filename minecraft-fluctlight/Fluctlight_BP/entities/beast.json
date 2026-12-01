@@ -4,7 +4,18 @@
     "description": {
       "identifier": "fl:beast",
       "is_spawnable": false,
-      "is_summonable": true
+      "is_summonable": true,
+      "properties": {
+        "fl:kind": {
+          "type": "int",
+          "range": [
+            0,
+            3
+          ],
+          "default": 0,
+          "client_sync": true
+        }
+      }
     },
     "component_groups": {},
     "components": {

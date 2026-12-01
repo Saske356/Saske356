@@ -7,13 +7,72 @@
         "default": "entity_alphatest"
       },
       "textures": {
-        "default": "textures/entity/fluctlight"
+        "l0": "textures/entity/souls/look_0",
+        "l1": "textures/entity/souls/look_1",
+        "l2": "textures/entity/souls/look_2",
+        "l3": "textures/entity/souls/look_3",
+        "l4": "textures/entity/souls/look_4",
+        "l5": "textures/entity/souls/look_5",
+        "l6": "textures/entity/souls/look_6",
+        "l7": "textures/entity/souls/look_7",
+        "l8": "textures/entity/souls/look_8",
+        "l9": "textures/entity/souls/look_9",
+        "l10": "textures/entity/souls/look_10",
+        "l11": "textures/entity/souls/look_11",
+        "l12": "textures/entity/souls/look_12",
+        "l13": "textures/entity/souls/look_13",
+        "l14": "textures/entity/souls/look_14",
+        "l15": "textures/entity/souls/look_15",
+        "l16": "textures/entity/souls/look_16",
+        "l17": "textures/entity/souls/look_17",
+        "l18": "textures/entity/souls/look_18",
+        "l19": "textures/entity/souls/look_19",
+        "l20": "textures/entity/souls/look_20",
+        "l21": "textures/entity/souls/look_21",
+        "l22": "textures/entity/souls/look_22",
+        "l23": "textures/entity/souls/look_23",
+        "l24": "textures/entity/souls/look_24",
+        "l25": "textures/entity/souls/look_25",
+        "l26": "textures/entity/souls/look_26",
+        "l27": "textures/entity/souls/look_27",
+        "l28": "textures/entity/souls/look_28",
+        "l29": "textures/entity/souls/look_29",
+        "l30": "textures/entity/souls/look_30",
+        "l31": "textures/entity/souls/look_31",
+        "l32": "textures/entity/souls/look_32",
+        "l33": "textures/entity/souls/look_33",
+        "l34": "textures/entity/souls/look_34",
+        "l35": "textures/entity/souls/look_35",
+        "l36": "textures/entity/souls/look_36",
+        "l37": "textures/entity/souls/look_37",
+        "l38": "textures/entity/souls/look_38",
+        "l39": "textures/entity/souls/look_39",
+        "l40": "textures/entity/souls/look_40",
+        "l41": "textures/entity/souls/look_41",
+        "l42": "textures/entity/souls/look_42",
+        "l43": "textures/entity/souls/look_43",
+        "l44": "textures/entity/souls/look_44",
+        "l45": "textures/entity/souls/look_45",
+        "l46": "textures/entity/souls/look_46",
+        "l47": "textures/entity/souls/look_47"
       },
       "geometry": {
         "default": "geometry.humanoid.custom"
       },
+      "animations": {
+        "walk": "animation.fl.walk",
+        "look_at_target": "animation.humanoid.look_at_target.default"
+      },
+      "scripts": {
+        "animate": [
+          "look_at_target",
+          {
+            "walk": "query.property('fl:walk')"
+          }
+        ]
+      },
       "render_controllers": [
-        "controller.render.default"
+        "controller.render.fl_soul"
       ],
       "spawn_egg": {
         "base_color": "#c9f6ff",

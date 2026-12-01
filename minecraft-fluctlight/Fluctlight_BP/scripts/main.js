@@ -4,26 +4,51 @@
 // =====================================================================
 import { world, system, ItemStack } from "@minecraft/server";
 import { Z, set, fromReal, inside, T } from "./grid.js";
-import { M, hooks } from "./soul.js";
+import { M, hooks, front } from "./soul.js";
 import * as Store from "./store.js";
-import { RT, tick, toGrid, releaseFrom, extractTo, SOUL } from "./live.js";
+import { RT, tick, toGrid, releaseFrom, extractTo, upgradeLaws, SOUL } from "./live.js";
 import { mainMenu, soulMenu, jumpReport } from "./ui.js";
+import { translate, sounds } from "./lang.js";
 
-let loaded = false;
+let loaded = false, lastChat = 0;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 hooks.onChronicle = (text, loud) => { if (loud && !RT.jump) world.sendMessage("§b[Летопись] §f" + text); };
 hooks.onJumpDone = (j) => system.run(() => jumpReport(j));
+
+// Речь душ: переводим их звуки по наблюдаемым значениям и пишем в чат, если рядом есть игрок
+hooks.onUtter = (s, utt) => {
+  if (RT.jump || !Store.UI.chatSpeech || RT.tick - lastChat < 40) return;
+  const r = RT.ents.get(s.id);
+  if (!r || !world.getAllPlayers().some((p) => dist(p.location, r.e.location) < 24)) return;
+  const t = translate(utt);
+  if (!t) return;
+  lastChat = RT.tick;
+  const [fx, , fz] = front(s);
+  const to = [...M.souls.values()].find((o) => o !== s && o.x === fx && o.z === fz);
+  world.sendMessage(`§e${s.name}${to ? `§7 → ${to.name}` : ""}§f: ${t} §8«${sounds(utt)}»`);
+};
+
+// Душа ударила Бога (игрока)
+hooks.onHitGod = (s, god, dmg) => {
+  const r = RT.ents.get(s.id);
+  try { god.p.applyDamage(Math.max(1, dmg * 0.5), r ? { cause: "entityAttack", damagingEntity: r.e } : { cause: "entityAttack" }); } catch { }
+};
+// Душа ударила настоящего моба
+hooks.onHitMob = (s, mob, dmg) => {
+  const r = RT.ents.get(s.id);
+  try { mob.e.applyDamage(dmg * 1.5, r ? { cause: "entityAttack", damagingEntity: r.e } : { cause: "entityAttack" }); } catch { }
+};
 hooks.onCommand = (s, c, words) => {
   if (c.id === "call") {
     if (RT.jump) M.events.push(`${s.name}: «${words}»`);
-    else world.sendMessage(`§d[Голос из мира душ] §f${s.name}: «${words}»`);
+    else world.sendMessage(`§d[Зов из мира душ] §f${s.name}: «${words}»`);
     M.flags.contact = (M.flags.contact || 0) + 1;
   }
   if (c.id === "world") {
     M.flags.hacked = (M.flags.hacked || 0) + 1;
     try {
-      const d = world.getDimension("overworld");
-      d.setWeather(["Clear", "Rain", "Thunder"][Math.floor(Math.random() * 3)]);
+      world.getDimension("overworld").setWeather(["Clear", "Rain", "Thunder"][Math.floor(Math.random() * 3)]);
       world.setTimeOfDay(Math.floor(Math.random() * 24000));
     } catch { }
     if (!RT.jump) world.sendMessage(`§c[Взлом мира] §f${s.name} произнёс «${words}» — и мир снаружи изменился.`);
@@ -32,9 +57,9 @@ hooks.onCommand = (s, c, words) => {
 
 system.runInterval(() => {
   try {
-    if (!loaded) { loaded = true; Store.loadAll(); }
+    if (!loaded) { loaded = true; if (Store.loadAll()) upgradeLaws(); }
     tick();
-  } catch (e) { console.warn("fl3: " + e + "\n" + (e?.stack || "")); }
+  } catch (e) { console.warn("fl: " + e + "\n" + (e?.stack || "")); }
 }, 1);
 
 // --- игрок меняет блоки в мире душ ---
@@ -42,18 +67,22 @@ function inZone(l) { if (!Z.ready) return null; const g = toGrid(l); return insi
 world.afterEvents.playerBreakBlock.subscribe((ev) => { const g = inZone(ev.block.location); if (g) set(g.x, g.y, g.z, T.AIR, true); });
 world.afterEvents.playerPlaceBlock.subscribe((ev) => { const g = inZone(ev.block.location); if (g) set(g.x, g.y, g.z, fromReal(ev.block.typeId), true); });
 
-// --- Наблюдатель может ранить душу ---
+// --- кто-то ранил тело души: Бог, чудовище, стрела... ---
 world.afterEvents.entityHurt.subscribe((ev) => {
   const e = ev.hurtEntity;
   if (e?.typeId !== SOUL) return;
   const sid = e.getDynamicProperty("fl3:id");
   const s = M.souls.get(sid);
-  try { const h = e.getComponent("minecraft:health"); h.resetToMaxValue(); } catch { }
+  try { e.getComponent("minecraft:health").resetToMaxValue(); } catch { }
   if (!s) return;
-  const byPlayer = ev.damageSource?.damagingEntity?.typeId === "minecraft:player";
-  s.hurt(ev.damage, null, byPlayer ? "observer" : "unknown");
-  s.th = byPlayer ? "Что-то невидимое ударило меня!" : "Больно!";
-  if (byPlayer) s.remember("Меня ударила невидимая сила.");
+  const by = ev.damageSource?.damagingEntity;
+  if (by?.typeId === SOUL) return; // удары душ друг другу уже посчитаны в их мире
+  const isGod = by?.typeId === "minecraft:player";
+  const cause = isGod ? "observer" : by ? "monster" : "unknown";
+  s.hurt(ev.damage, null, cause);
+  s.lastAttacker = isGod ? "god" : by ? "monster" : null;
+  s.th = isGod ? "Бог ударил меня!" : by ? "Чудовище напало!" : "Больно!";
+  s.remember(isGod ? "Меня ударил Бог." : by ? "На меня напало чудовище." : "Мне было больно.");
 });
 
 // --- кристаллы ---
@@ -61,10 +90,7 @@ world.afterEvents.itemUse.subscribe((ev) => {
   const p = ev.source, it = ev.itemStack;
   if (!it) return;
   if (it.typeId === "fl:observer_crystal") {
-    system.run(() => {
-      const looked = lookedSoul(p);
-      if (looked) soulMenu(p, looked); else mainMenu(p);
-    });
+    system.run(() => { const looked = lookedSoul(p); if (looked) soulMenu(p, looked); else mainMenu(p); });
   } else if (it.typeId === "fl:memory_shard") {
     system.run(() => {
       const slot = p.selectedSlotIndex;
@@ -82,8 +108,7 @@ world.afterEvents.itemUse.subscribe((ev) => {
 function lookedSoul(p) {
   try {
     const hit = p.getEntitiesFromViewDirection({ maxDistance: 12 }).map((h) => h.entity).find((x) => x.typeId === SOUL);
-    if (!hit) return null;
-    return M.souls.get(hit.getDynamicProperty("fl3:id")) || null;
+    return hit ? M.souls.get(hit.getDynamicProperty("fl3:id")) || null : null;
   } catch { return null; }
 }
 

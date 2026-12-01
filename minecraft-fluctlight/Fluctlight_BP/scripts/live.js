@@ -3,14 +3,15 @@
 //  отображение душ и существ, перенос построек, прыжок во времени.
 // =====================================================================
 import { world, system, BlockPermutation, ItemStack } from "@minecraft/server";
-import { Z, T, W, H, D, I, XYZ, inside, get, set, fromReal, TO_REAL, rebuildTop, makeCommands, makeSyllables, surfaceY, standable, DAY } from "./grid.js";
-import { M, Soul, hooks, chronicle } from "./soul.js";
+import { Z, T, W, H, D, I, XYZ, inside, get, set, fromReal, TO_REAL, rebuildTop, makeCommands, makeSyllables, surfaceY, standable, DAY, setSize, CMD_DEFS, NSYM, growTree } from "./grid.js";
+import { M, Soul, hooks, chronicle, look, archive } from "./soul.js";
 import { worldStep } from "./sim.js";
 import * as Store from "./store.js";
 
 export const SOUL = "fl:fluctlight", BEAST = "fl:beast", SHADE = "fl:shade";
 export const RT = { init: null, jump: null, acc: 0, tick: 0, ents: new Map(), cres: new Map(), lastSave: 0 };
 const dim = () => world.getDimension("overworld");
+export const dimension = dim;
 const RATE = { 0: 0, 1: 0.1, 5: 0.5, 20: 2, 100: 10 };
 const MAX_EMB = 40, MAX_CRE = 16;
 
@@ -21,31 +22,48 @@ const YAW = [180, -90, 0, 90];
 // ---------------------------------------------------------------------
 //  Создание мира душ из настоящих блоков
 // ---------------------------------------------------------------------
-export function startInit(loc, { keepSouls = false } = {}) {
+export function startInit(loc, { keepSouls = false, size = 64 } = {}) {
   if (RT.init) return false;
   let gy = Math.floor(loc.y);
   try { const b = dim().getTopmostBlock({ x: Math.floor(loc.x), z: Math.floor(loc.z) }); if (b) gy = b.y; } catch { }
-  const origin = { x: Math.floor(loc.x) - (W >> 1), y: gy - 9, z: Math.floor(loc.z) - (D >> 1) };
-  RT.init = { origin, x: 0, cells: new Uint8Array(W * H * D), keepSouls };
+  const origin = { x: Math.floor(loc.x) - (size >> 1), y: gy - 9, z: Math.floor(loc.z) - (size >> 1) };
+  RT.init = { origin, x: 0, w: size, d: size, cells: new Uint8Array(size * H * size), keepSouls };
   world.sendMessage("§bМир душ создаётся... Не уходи далеко, пока он не будет готов.");
   return true;
 }
+// Расширение мира: старая часть сохраняется, новые края читаются из настоящих блоков
+const SIZES = [[20, 96], [40, 128]];
+export function maybeExpand() {
+  if (RT.init || RT.jump || !Z.ready) return;
+  const target = SIZES.filter(([pop]) => M.souls.size >= pop).map(([, w]) => w).pop();
+  if (!target || target <= W) return;
+  const off = (target - W) >> 1;
+  const origin = { x: Z.origin.x - off, y: Z.origin.y, z: Z.origin.z - off };
+  RT.init = { origin, x: 0, w: target, d: target, cells: new Uint8Array(target * H * target), expand: { off, oldW: W, oldD: D, cells: Z.cells } };
+  world.sendMessage(`§bЛюдей стало больше — мир душ расширяется до ${target}×${target}...`);
+}
 function initTick() {
-  const it = RT.init, d = dim(), t0 = Date.now();
-  while (it.x < W && Date.now() - t0 < 30) {
-    for (let z = 0; z < D; z++) for (let y = 0; y < H; y++) {
+  const it = RT.init, d = dim(), t0 = Date.now(), ex = it.expand;
+  const idx = (x, y, z) => (y * it.d + z) * it.w + x;
+  while (it.x < it.w && Date.now() - t0 < 30) {
+    for (let z = 0; z < it.d; z++) for (let y = 0; y < H; y++) {
+      if (ex) {
+        const ox = it.x - ex.off, oz = z - ex.off;
+        if (ox >= 0 && ox < ex.oldW && oz >= 0 && oz < ex.oldD) { it.cells[idx(it.x, y, z)] = ex.cells[(y * ex.oldD + oz) * ex.oldW + ox]; continue; }
+      }
       let id;
       try { id = d.getBlock({ x: it.origin.x + it.x, y: it.origin.y + y, z: it.origin.z + z })?.typeId; } catch { }
-      it.cells[I(it.x, y, z)] = id ? fromReal(id) : T.FIXED;
+      it.cells[idx(it.x, y, z)] = id ? fromReal(id) : T.FIXED;
     }
     it.x++;
   }
-  for (const p of world.getAllPlayers()) p.onScreenDisplay.setActionBar(`§bСоздание мира душ: ${Math.floor(it.x / W * 100)}%`);
-  if (it.x < W) return;
+  for (const p of world.getAllPlayers()) p.onScreenDisplay.setActionBar(`§b${ex ? "Расширение" : "Создание"} мира душ: ${Math.floor(it.x / it.w * 100)}%`);
+  if (it.x < it.w) return;
+  if (ex) return finishExpand(it);
   // готово
-  const oldOrigin = Z.origin;
+  setSize(it.w, it.d);
   Z.origin = it.origin; Z.cells = it.cells;
-  Z.crops = new Map(); Z.bushes = new Map(); Z.saplings = new Map(); Z.torches = new Set(); Z.dirty = new Set();
+  Z.crops = new Map(); Z.bushes = new Map(); Z.saplings = new Map(); Z.torches = new Set(); Z.dirty = new Set(); Z.texts = new Map();
   Z.beasts = []; Z.shades = [];
   rebuildTop();
   for (let i = 0; i < Z.cells.length; i++) {
@@ -53,12 +71,12 @@ function initTick() {
     if (t === T.CROP) Z.crops.set(i, 3); else if (t === T.BUSH) Z.bushes.set(i, 0); else if (t === T.SAPLING) Z.saplings.set(i, 300); else if (t === T.TORCH) Z.torches.add(i);
   }
   // дикие ягодные кусты — пища первых людей
-  for (let n = 0; n < 400 && Z.bushes.size < 60; n++) {
+  for (let n = 0; n < 1500 && Z.bushes.size < W * D / 25; n++) {
     const x = Math.floor(Math.random() * W), z = Math.floor(Math.random() * D), y = surfaceY(x, z);
     if (y > 0 && y < H - 1 && get(x, y - 1, z) === T.GROUND && get(x, y, z) === T.AIR) set(x, y, z, T.BUSH);
   }
-  if (!M.cmds.length) M.cmds = makeCommands();
-  if (!M.syl.length) M.syl = makeSyllables();
+  upgradeLaws();
+  if (!M.flags.genesisFrom) M.flags.genesisFrom = M.year;
   // переселение: души оказываются в новом месте
   if (it.keepSouls) {
     for (const s of M.souls.values()) {
@@ -78,7 +96,34 @@ function initTick() {
   RT.ents.clear();
   Store.saveAll();
   world.sendMessage(`§aМир душ готов!§f Это участок ${W}×${D} блоков вокруг тебя — край мира для его жителей.`);
-  void oldOrigin;
+}
+function finishExpand(it) {
+  const { off, oldW, oldD } = it.expand;
+  const remap = (i) => { const x = i % oldW, z = Math.floor(i / oldW) % oldD, y = Math.floor(i / (oldW * oldD)); return (y * it.d + (z + off)) * it.w + (x + off); };
+  const mapM = (m) => new Map([...m].map(([i, v]) => [remap(i), v]));
+  Z.crops = mapM(Z.crops); Z.bushes = mapM(Z.bushes); Z.saplings = mapM(Z.saplings); Z.texts = mapM(Z.texts);
+  Z.torches = new Set([...Z.torches].map(remap)); Z.dirty = new Set([...Z.dirty].map(remap));
+  setSize(it.w, it.d);
+  Z.origin = it.origin; Z.cells = it.cells;
+  for (const c of [...M.souls.values(), ...Z.beasts, ...Z.shades]) { c.x += off; c.z += off; }
+  for (const s of M.souls.values()) s.visit = [];
+  rebuildTop();
+  // новые земли тоже покрыты дикими кустами
+  for (let n = 0; n < 600 && Z.bushes.size < W * D / 60; n++) {
+    const x = Math.floor(Math.random() * W), z = Math.floor(Math.random() * D), y = surfaceY(x, z);
+    if (y > 0 && y < H - 1 && get(x, y - 1, z) === T.GROUND && get(x, y, z) === T.AIR) set(x, y, z, T.BUSH);
+  }
+  RT.init = null;
+  chronicle(`Мир раздвинулся: теперь он ${W}×${D}. За краем открылись новые земли.`, true);
+  Store.saveAll();
+}
+// новые законы мира для старых миров: 16 звуков, новые искусства
+export function upgradeLaws() {
+  if (!M.syl.length) M.syl = makeSyllables();
+  if (M.syl.length < NSYM) { const extra = makeSyllables().filter((x) => !M.syl.includes(x)); while (M.syl.length < NSYM && extra.length) M.syl.push(extra.shift()); }
+  if (!M.cmds.length) M.cmds = makeCommands();
+  const fresh = makeCommands();
+  for (const d of CMD_DEFS) if (!M.cmds.find((c) => c.id === d.id)) M.cmds.push(fresh.find((c) => c.id === d.id));
 }
 
 // ---------------------------------------------------------------------
@@ -136,6 +181,7 @@ function reconcile() {
     try {
       const e = d.spawnEntity(SOUL, toWorld(s.x, s.y, s.z));
       e.setDynamicProperty("fl3:id", s.id);
+      try { e.setProperty("fl:look", look(s.ge)); } catch { }
       RT.ents.set(s.id, mkRender(e, s));
     } catch { }
   }
@@ -150,7 +196,7 @@ function reconcile() {
   for (const [cid, r] of RT.cres) if (!wantC.has(cid) || !r.e.isValid) { try { r.e.remove(); } catch { } RT.cres.delete(cid); }
   for (const [type, c] of cres) {
     if (RT.cres.has(c.id)) continue;
-    try { const e = d.spawnEntity(type, toWorld(c.x, c.y, c.z)); e.setDynamicProperty("fl3:cid", c.id); RT.cres.set(c.id, mkRender(e, c)); } catch { }
+    try { const e = d.spawnEntity(type, toWorld(c.x, c.y, c.z)); e.setDynamicProperty("fl3:cid", c.id); if (type === BEAST) try { e.setProperty("fl:kind", c.kind || 0); } catch { } RT.cres.set(c.id, mkRender(e, c)); } catch { }
   }
 }
 function mkRender(e, o) {
@@ -191,9 +237,11 @@ function renderTick(stepFrac) {
     if (to.x !== r.to.x || to.y !== r.to.y || to.z !== r.to.z) { r.from = curPos(r); r.to = to; r.k = 0; }
     r.k = Math.min(1, r.k + stepFrac);
     try { r.e.teleport(curPos(r), { rotation: { x: 0, y: YAW[s.dir] } }); } catch { }
+    const walking = r.k < 1;
+    if (walking !== r.walk) { r.walk = walking; try { r.e.setProperty("fl:walk", walking); } catch { } }
     const st = s.stage();
     if (st !== r.stage) { r.stage = st; try { r.e.triggerEvent(STAGE_EV[st]); } catch { } }
-    const tag = `§f${s.name} §7${Math.floor(s.age)}` + (Store.UI.showThoughts ? `\n§b${s.th}` : "");
+    const tag = `§f${s.name}` + (Store.UI.showThoughts ? ` §7${Math.floor(s.age)}\n§b${s.th}` : "");
     if (tag !== r.tag) { r.tag = tag; try { r.e.nameTag = tag; } catch { } }
   }
   for (const c of [...Z.beasts, ...Z.shades]) {
@@ -219,6 +267,7 @@ function onDeaths(dead) {
 // ---------------------------------------------------------------------
 export function startJump(years, player) {
   if (RT.jump || !Z.ready) return false;
+  Z.gods = []; Z.mobs = [];
   RT.jump = {
     target: Z.step + Math.round(years * DAY), from: Z.step, years, player,
     pop0: M.souls.size, births0: M.births, deaths0: { ...M.deaths }, firsts0: new Set(Object.keys(M.firsts)),
@@ -257,12 +306,28 @@ export function tick() {
   if (RT.jump) { jumpTick(); if (RT.tick % 20 === 0) reconcile(); renderTick(1); writeBack(60); return; }
   const tod = world.getTimeOfDay();
   Z.realNight = tod >= 13000 && tod < 23000;
+  // Наблюдатели (игроки) внутри мира душ — для них это странные существа, «боги»
+  Z.gods = [];
+  for (const p of world.getAllPlayers()) { const g = toGrid(p.location); if (inside(g.x, Math.max(0, g.y), g.z)) Z.gods.push({ x: g.x, y: g.y, z: g.z, id: "god:" + p.id, p }); }
+  if (RT.tick % 200 === 0) maybeExpand();
+  // настоящие враждебные мобы Minecraft внутри мира душ — души их видят и могут бить
+  if (RT.tick % 10 === 0) {
+    Z.mobs = [];
+    try {
+      const c = toWorld(W >> 1, H >> 1, D >> 1);
+      for (const e of dim().getEntities({ families: ["monster"], location: c, maxDistance: Math.max(W, D) })) {
+        const g = toGrid(e.location);
+        if (inside(g.x, Math.max(0, g.y), g.z)) Z.mobs.push({ x: g.x, y: g.y, z: g.z, e, real: true });
+      }
+    } catch { }
+  }
   const rate = RATE[Store.UI.speed] ?? 0.1;
   if (Store.UI.sky && Store.UI.speed > 1) try { world.setTimeOfDay((tod + Math.min(Store.UI.speed, 20) - 1) % 24000); } catch { }
   RT.acc += rate;
   const t0 = Date.now();
   let dead = [];
-  while (RT.acc >= 1 && Date.now() - t0 < 35) { RT.acc -= 1; dead = dead.concat(worldStep()); }
+  const focus = new Set(RT.ents.keys());
+  while (RT.acc >= 1 && Date.now() - t0 < 35) { RT.acc -= 1; dead = dead.concat(worldStep(focus)); }
   if (RT.acc > 3) RT.acc = 0;
   onDeaths(dead);
   if (RT.tick % 20 === 0) reconcile();
@@ -284,15 +349,18 @@ export function extractTo(player, s) {
     it.nameTag = `§dПамять: ${s.name}`;
     it.setLore([`§7Возраст: ${Math.floor(s.age)}`, `§7Поколение: ${s.gen}`, "§7Разум заморожен. Время для него не идёт."]);
     inv.setItem(i, it);
-    M.souls.delete(s.id);
-    const r = RT.ents.get(s.id);
-    if (r) { try { dim().spawnParticle("minecraft:totem_particle", r.e.location); r.e.remove(); } catch { } RT.ents.delete(s.id); }
-    for (const o of M.souls.values()) if (o.kin.includes(s.id)) { o.remember(`${s.name} исчез. Просто исчез...`); o.th = `Куда пропал ${s.name}?`; }
-    chronicle(`${s.name} исчез из мира — Наблюдатель забрал его разум в кристалл.`);
-    Store.saveAll();
+    removeSoul(s, `${s.name} исчез из мира — Наблюдатель забрал его разум в кристалл.`);
     return true;
   }
   return false;
+}
+export function removeSoul(s, text) {
+  M.souls.delete(s.id);
+  const r = RT.ents.get(s.id);
+  if (r) { try { dim().spawnParticle("minecraft:totem_particle", r.e.location); } catch { } try { r.e.remove(); } catch { } RT.ents.delete(s.id); }
+  for (const o of M.souls.values()) if (o.kin.includes(s.id)) { o.remember(`${s.name} исчез. Просто исчез...`); o.th = `Куда пропал ${s.name}?`; }
+  chronicle(text);
+  Store.saveAll();
 }
 export function releaseFrom(player, item, slot) {
   if (!Z.ready) { player.sendMessage("§cСначала создай мир душ."); return; }
@@ -305,6 +373,7 @@ export function releaseFrom(player, item, slot) {
   s.remember("Тьма... и снова свет. Сколько прошло времени?");
   s.th = "Где я?.. Я снова здесь?";
   M.souls.set(s.id, s);
+  archive(s);
   const blank = new ItemStack("fl:memory_shard", 1);
   player.getComponent("minecraft:inventory").container.setItem(slot, blank);
   chronicle(`${s.name} вернулся в мир из кристалла памяти.`, true);
