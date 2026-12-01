@@ -7,6 +7,9 @@
     },
     "fl_memory_shard": {
       "textures": "textures/items/memory_shard"
+    },
+    "fl_herbal_tea": {
+      "textures": "textures/items/herbal_tea"
     }
   }
 }

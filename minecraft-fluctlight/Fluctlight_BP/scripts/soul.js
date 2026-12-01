@@ -4,6 +4,7 @@
 // =====================================================================
 import * as NN from "./nn.js";
 import { randomGenome, childGenome, express, genomeFromTraits } from "./genome.js";
+import { rel as relOf, bump, decay as relDecay, witnessAffair } from "./relations.js";
 import { YEAR, Z, T, TN, W, D, get, set, solid, lit, sheltered, isNight, I, inside, standable, surfaceY, exposed, nearType, KINDS, CMD_DEFS, NSYM, creatureMove, XYZ } from "./grid.js";
 
 // Общее состояние мира душ (сохраняется)
@@ -14,7 +15,7 @@ export const M = {
   hist: [],     // летопись в числах: по годам
   trade: {},    // что люди отдают чужим и что получают взамен
 };
-export const hooks = { onCommand: null, onChronicle: null, onUtter: null, onHitGod: null };
+export const hooks = { onCommand: null, onChronicle: null, onUtter: null, onHitGod: null, onHeirBorn: null };
 
 export function chronicle(text, loud = false) {
   M.chronicle.push({ y: Math.floor(M.year), t: text });
@@ -330,6 +331,12 @@ export function soulStep(s, souls, byId, lazy = false) {
   raw += near.length ? 0.012 * g.soc : -0.012 * g.soc;
   if (near.some((o) => s.kin.includes(o.id))) raw += 0.02 * g.att;
   if (s.spouse != null) { if (near.some((o) => o.id === s.spouse)) raw += 0.025 * g.att; }
+  if ((Z.step + s.id) % 40 === 0) for (const o of near) {
+    if (o.isInfant()) continue;
+    bump(s, o.id, { f: 0.4 * (0.3 + g.soc) + (s.kin.includes(o.id) ? 0.3 : 0), l: !s.isChild() && !o.isChild() && o.sex() !== s.sex() && !s.kin.includes(o.id) ? 0.35 * g.lib : 0 });
+  }
+  if ((Z.step + s.id) % 240 === 0) { relDecay(s); if (s.annoyed) s.annoyed = Math.max(0, s.annoyed - 240); divorceCheck(s); }
+  if (s.annoyed > 0) s.annoyed--;
   if ((s.royal || M.god?.spouse === s.id) && Z.gods.some((q) => Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 4)) raw += 0.02 * g.att;
   let emp = 0;
   for (const o of near) emp += o.lastR;
@@ -674,6 +681,7 @@ function attack(s, fx, fy, fz, souls) {
   const o = whoAt(souls, fx, fy, fz);
   if (o && o !== s) {
     o.hurt(dmg, s, "murder");
+    bump(o, s.id, { t: -15, r: 20, f: -5 });
     s.rAcc += dmg * 0.4 * s.agr();
     s.lastHit = o.id;
     first("violence", `${s.name} ударил ${o.name}. Первое насилие среди людей.`);
@@ -706,6 +714,7 @@ function giveFront(s, fx, fy, fz, souls) {
   const it = s.sel;
   s.take(it); o.give(it);
   o.rAcc += 0.3 * o.ge.soc + (FOOD[it] && o.hunger > 0.5 ? 0.5 : 0);
+  bump(o, s.id, { f: 3, t: 2, l: o.sex() !== s.sex() ? 1 : 0 });
   s.stats.gifts++; o.stats.got++;
   o.remember(`${s.name} подарил мне ${ITEM_RU[it]}.`);
   // обмен: если другой недавно дал что-то этому — это сделка
@@ -762,12 +771,13 @@ export function fertility(s) {
   return f * (s.age > 55 ? Math.max(0.1, 1 - (s.age - 55) / 30) : 1);
 }
 function conceive(mom, dad, dadInfo) {
-  const chance = 0.35 * fertility(mom) * fertility(dad);
+  let chance = 0.35 * fertility(mom) * fertility(dad) * (M.flags.conceiveMul ?? 1);
+  if ((mom.contra ?? 0) > Z.step) chance *= 0.03; // травяной отвар
   if (Math.random() >= chance) return false;
   const tw = Math.random(), tp = 0.01 + 0.015 * (mom.ge.twins || 0);
   const ge = childGenes(mom.ge, dad.ge);
   const twin = tw < 0.004 ? { ...ge, iw: Float32Array.from(ge.iw) } : tw < tp ? childGenes(mom.ge, dad.ge) : null; // однояйцевые / разнояйцевые
-  mom.preg = { due: Z.step + Math.round(YEAR * 0.75), start: Z.step, other: dadInfo.id, otherName: dadInfo.name, otherGen: dadInfo.gen, ge, twin };
+  mom.preg = { due: Z.step + Math.round(YEAR * (M.flags.pregMonths ?? 9) / 12), start: Z.step, other: dadInfo.id, otherName: dadInfo.name, otherGen: dadInfo.gen, ge, twin };
   return true;
 }
 export function conceiveWithGod(s) {
@@ -783,16 +793,19 @@ function mate(s, fx, fy, fz, souls, byId) {
   const adj = souls.filter((q) => q !== s && !q.isChild() && Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 1 && Math.abs(q.y - s.y) <= 1);
   const o = adj.find((q) => q.sex() !== s.sex()) || adj[0] || whoAt(souls, fx, fy, fz);
   if (!o || o === s || s.isChild() || o.isChild()) return;
+  if (s.wife || o.wife) return; // жена Вождя ни с кем, кроме Вождя
   s.mate = { id: o.id, step: Z.step };
   if (o.sex() === s.sex()) { s.rAcc += 0.5 * s.ge.lib * o.ge.soc; return; } // близость без зачатия
   // взаимность: другой тоже недавно тянулся к близости — или сам расположен к этому
-  const willing = (o.mate && Z.step - o.mate.step <= 60) || Math.random() < (o.spouse === s.id ? 0.6 : 0.1) + o.ge.lib * 0.4;
+  const ro = relOf(o, s.id);
+  const willing = ro.r < 50 && ((o.mate && Z.step - o.mate.step <= 60) || Math.random() < (o.spouse === s.id ? 0.5 : 0.04) + o.ge.lib * 0.25 + ro.l / 160);
+  bump(s, o.id, { l: 1 });
   if (willing) {
     s.rAcc += 3 * s.ge.lib; o.rAcc += 3 * o.ge.lib;
     s.mate = o.mate = null;
     bond(s, o);
     const carrier = s.sex() === 1 ? s : o, other = carrier === s ? o : s;
-    if (M.god && M.god.spouse === carrier.id && M.flags.wifeFaithful !== false) return;
+    if (carrier.wife) return;
     if (souls.length >= 300) return;
     if (!conceive(carrier, other, other)) return;
     if (!s.kin.includes(o.id)) s.kin.push(o.id);
@@ -800,20 +813,42 @@ function mate(s, fx, fy, fz, souls, byId) {
     s.remember(`Я и ${o.name}... мы стали близки.`); o.remember(`Я и ${s.name}... мы стали близки.`);
   }
 }
+function divorceCheck(s) {
+  if (s.spouse == null || s.wife) return;
+  const r = relOf(s, s.spouse);
+  if (s.spouse === GOD_ID) {
+    if (M.flags.wifeMayLeave === false || r.r < 85 || r.l > 15) return;
+    M.god.spouse = null; s.spouse = null; s.wife = false;
+    s.remember("Я ушла от Вождя. Больше не могу.");
+    chronicle(`§c${s.name} ушла от Вождя.`, true);
+    return;
+  }
+  if (r.r <= r.l + 25 || r.r < 50) return;
+  const sp = M.souls.get(s.spouse);
+  s.spouse = null; if (sp && sp.spouse === s.id) sp.spouse = null;
+  s.remember(sp ? `Я больше не с ${sp.name}.` : "Я больше не в браке.");
+  if (sp) sp.remember(`${s.name} ушёл(а) от меня.`);
+  M.divorces = (M.divorces || 0) + 1;
+  first("divorce", `${s.name}${sp ? " и " + sp.name : ""} разошлись — первый развод.`);
+}
 function bond(s, o) {
   if (s.spouse === o.id) { s.bond = (s.bond || 0) + 1; o.bond = (o.bond || 0) + 1; return; }
   const taken = (x) => x.spouse === GOD_ID || (x.spouse != null && M.souls.has(x.spouse));
   const sFree = !taken(s), oFree = !taken(o);
-  if (sFree && oFree) {
+  bump(s, o.id, { l: 6, t: 2 }); bump(o, s.id, { l: 6, t: 2 });
+  if (sFree && oFree && relOf(s, o.id).l >= 35 && relOf(o, s.id).l >= 35) {
     s.spouse = o.id; o.spouse = s.id; s.bond = 1; o.bond = 1;
     s.remember(`${o.name} теперь мой ${o.sex() === 1 ? "жена" : "муж"}.`); o.remember(`${s.name} теперь мой ${s.sex() === 1 ? "жена" : "муж"}.`);
     M.marriages = (M.marriages || 0) + 1;
     first("marriage", `${s.name} и ${o.name} стали первой супружеской парой.`);
+  } else if (sFree && oFree) {
+    first("lovers", `${s.name} и ${o.name} стали близки, но ещё не супруги.`);
   } else {
-    // измена: близость не с супругом
+    // измена: близость не с супругом (одна измена этой пары в этом году считается один раз)
     const key = Math.min(s.id, o.id) + ":" + Math.max(s.id, o.id) + ":" + Math.floor(M.year);
     if (M.lastAffair === key) return;
     M.lastAffair = key;
+    witnessAffair(s, o, [...M.souls.values()], (t) => chronicle(t, true));
     M.affairs = (M.affairs || 0) + 1;
     first("affair", `${s.name} и ${o.name} сблизились, хотя у кого-то из них уже есть супруг.`);
     const hurt = (x) => { const sp = M.souls.get(x.spouse); if (sp) { sp.rAcc -= 1.5 * sp.ge.att; sp.remember(`${x.name} был с другим...`); } };
@@ -866,7 +901,7 @@ function bornOne(s, p, ge, byId) {
     s.remember(`У меня родился ребёнок — ${c.name}.`);
     s.rAcc += 2 * s.ge.att;
     if (M.births === 1) first("birth", `Родился первый ребёнок: ${c.name}, дитя ${s.name} и ${other.name}.`);
-    if (p.other === GOD_ID) chronicle(`§6Родился наследник Вождя — ${c.name}, дитя ${s.name}.`, true);
+    if (p.other === GOD_ID) { chronicle(`§6Родился наследник Вождя — ${c.name}, дитя ${s.name}.`, true); if (hooks.onHeirBorn) hooks.onHeirBorn(c); }
     archive(c);
     byId.set(c.id, c);
   }
@@ -1023,6 +1058,7 @@ function goTo(s, task, goal, R) {
 }
 export function threatNear(s, souls, r) {
   const list = [...Z.shades, ...Z.mobs, ...Z.beasts.filter((b) => KINDS[b.kind || 0].predator)];
+  if (s.agr() > 0.45 && s.rel) for (const o of souls) if (o !== s && !o.isInfant() && s.rel[o.id] && s.rel[o.id].r >= 70) list.push(o);
   let best = null, bd = r + 1;
   for (const c of list) { const d = md(s, c) + Math.abs(c.y - s.y); if (d < bd) { bd = d; best = c; } }
   return best;

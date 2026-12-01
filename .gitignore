@@ -2,3 +2,8 @@ __pycache__/
 *.pyc
 .env
 *.db
+
+# личные файлы с ключами — никогда в репозиторий
+minecraft-fluctlight/private/
+**/config.json
+**/variables.json

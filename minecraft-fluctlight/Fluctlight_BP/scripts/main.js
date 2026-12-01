@@ -11,6 +11,7 @@ import { RT, tick, toGrid, releaseFrom, extractTo, upgradeLaws, SOUL, wanderers 
 import { SK, fertility, cyclePhase, GOD_ID } from "./soul.js";
 import { mainMenu, soulMenu, jumpReport } from "./ui.js";
 import { translate, sounds, wordsToSounds } from "./lang.js";
+import { rel, bump, status, TALK, talk, gift, personalityType, moodWord, FLOWERS } from "./relations.js";
 
 let loaded = false, lastChat = 0;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -33,6 +34,17 @@ hooks.onUtter = (s, utt) => {
 
 // Душа ударила Бога (игрока)
 hooks.wanderers = wanderers;
+hooks.onHeirBorn = (c) => system.run(async () => {
+  const p = world.getAllPlayers()[0];
+  if (!p) return;
+  const m = await new ModalFormData().title("§6Родился наследник").textField(`Дай имя ребёнку (${c.sex() === 0 ? "сын" : "дочь"})`, c.name, { defaultValue: c.name }).show(p).catch(() => null);
+  const name = m && !m.canceled ? String(m.formValues?.[0] || "").trim().slice(0, 24) : "";
+  if (name && ![...M.souls.values()].some((o) => o !== c && o.name === name)) {
+    c.name = name;
+    M.people[c.id] && (M.people[c.id].n = name);
+    world.sendMessage(`§6Вождь назвал наследника: ${name}.`);
+  }
+});
 
 // =====================================================================
 //  Разум жены через внешний ИИ (программа-мост bridge.js в Termux).
@@ -43,9 +55,7 @@ hooks.wanderers = wanderers;
 const wifeSoul = () => (M.god?.spouse != null ? M.souls.get(M.god.spouse) : null);
 const wifeEnt = (w) => w && RT.ents.get(w.id)?.e;
 const lvl = (v) => (v < 0.25 ? 0 : v < 0.5 ? 1 : v < 0.75 ? 2 : 3);
-function wifeContext() {
-  const w = wifeSoul(), e = wifeEnt(w);
-  if (!w || !e?.isValid) return;
+function wifeCtx(w) {
   const p = world.getAllPlayers()[0];
   let near = 99;
   if (p) { const g = toGrid(p.location); near = Math.abs(g.x - w.x) + Math.abs(g.z - w.z); }
@@ -55,15 +65,37 @@ function wifeContext() {
   const ctx = ["flctx", `n=${w.name}`, `age=${Math.floor(w.age)}`, `hun=${lvl(w.hunger)}`, `fat=${lvl(w.fatigue)}`, `hp=${Math.round(w.hp)}`,
     `preg=${preg}`, `kids=${kids}`, `near=${near}`, `night=${night}`, `task=${w.task ? w.task.k : -1}`, `mood=${w.mood.toFixed(2)}`,
     `fert=${fertility(w) > 0 ? 1 : 0}`, `home=${w.home ? 1 : 0}`, `y=${Math.floor(M.year)}`,
+    `lv=${Math.round(rel(w, GOD_ID).l)}`, `tg=${Math.round(rel(w, GOD_ID).t)}`, `rs=${Math.round(rel(w, GOD_ID).r)}`,
     `tr=${["fear", "cur", "soc", "emp", "agr", "att", "lib", "dil"].map((k) => Math.round((w.ge[k] ?? 0.5) * 9)).join("")}`].join("|");
+  return { ctx, near };
+}
+function wifeContext() {
+  const w = wifeSoul(), e = wifeEnt(w);
+  if (!w || !e?.isValid) return;
+  const { ctx } = wifeCtx(w);
   try { for (const t of e.getTags()) if (t.startsWith("flctx|")) e.removeTag(t); e.addTag(ctx); e.addTag("fl_wife"); } catch { }
 }
 const DO = { follow: SK.FOLLOW, come: SK.FOLLOW, eat: SK.EAT, sleep: SK.SLEEP, forage: SK.FORAGE, hunt: SK.HUNT, build: SK.BUILD, chop: SK.CHOP, mine: SK.MINE, craft: SK.CRAFT, farm: SK.FARM, explore: SK.EXPLORE, family: SK.SOCIAL, flee: SK.FLEE, fight: SK.FIGHT };
+// На своём сервере — спросить разум жены (пакет «Разум жены (сервер)»). Без него ничего не происходит.
+function askWife(heard) {
+  const w = wifeSoul();
+  if (!w) return false;
+  const { ctx, near } = wifeCtx(w);
+  if (near > 16 && !heard.toLowerCase().includes(w.name.toLowerCase())) return false;
+  system.run(() => { try { world.getDimension("overworld").runCommand("scriptevent fl:ask " + JSON.stringify({ ctx, heard: heard.slice(0, 400) })); } catch { } });
+  return true;
+}
+system.runInterval(() => {
+  const w = wifeSoul();
+  if (!w || !M.flags.netSeen || Math.random() > 0.3) return;
+  if (wifeCtx(w).near <= 8) askWife("(Муж рядом и молчит. Скажи ему что-нибудь, если хочется, — о том, что чувствуешь или видишь. Если не хочется — say пустая строка.)");
+}, 2400);
 function wifeAct(msg) {
   const w = wifeSoul();
   if (!w) return;
   let d;
   try { d = JSON.parse(msg); } catch { d = { say: msg }; }
+  if (d.src === "net") M.flags.netSeen = true;
   if (d.say) {
     const text = String(d.say).slice(0, 300);
     w.th = text.slice(0, 60);
@@ -73,6 +105,7 @@ function wifeAct(msg) {
   if (d.do === "stay") { w.task = { k: SK.SLEEP, t: 0, done: false, stay: true }; w.hold = 200; }
   else if (d.do && DO[d.do] !== undefined) w.task = { k: DO[d.do], t: 0, done: false, ordered: true };
   if (d.remember) w.remember(String(d.remember).slice(0, 80));
+  if (d.feel && typeof d.feel === "object") bump(w, GOD_ID, { f: +d.feel.f || 0, t: +d.feel.t || 0, l: +d.feel.l || 0, r: +d.feel.r || 0 });
 }
 system.runInterval(() => { try { wifeContext(); } catch { } }, 40);
 let lastSay = { t: "", tick: 0 };
@@ -138,6 +171,7 @@ function godSpeaks(p, text) {
     n++;
   }
   system.run(() => { try { p.onScreenDisplay.setActionBar(n ? `§6Тебя услышали: ${n} §8«${sounds(syms)}»` : "§7Рядом никого нет"); } catch { } });
+  askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`);
 }
 let chatHooked = false;
 for (const ev of [world.afterEvents?.chatSend, world.beforeEvents?.chatSend]) {
@@ -148,13 +182,54 @@ for (const ev of [world.afterEvents?.chatSend, world.beforeEvents?.chatSend]) {
 const lastOpen = new Map();
 const busy = (p) => { const t = system.currentTick; if ((lastOpen.get(p.id) || -99) > t - 10) return true; lastOpen.set(p.id, t); return false; };
 async function talkMenu(p, s) {
-  const r = await new ActionFormData().title(`§1${s.royal ? "§6" : ""}${s.name}`).body(`«${s.th}»`)
-    .button("§6Сказать...").button("Разум и действия").button("Закрыть").show(p).catch(() => null);
-  if (!r || r.canceled) return;
-  if (r.selection === 0) {
-    const m = await new ModalFormData().title("Сказать людям рядом").textField("Твои слова услышат все люди в 16 блоках", "Привет").show(p).catch(() => null);
+  const r = rel(s, GOD_ID);
+  const held = (() => { try { return p.getComponent("minecraft:inventory").container.getItem(p.selectedSlotIndex); } catch { return null; } })();
+  const preg = s.preg ? ` · беременна, ещё ~${Math.max(1, Math.round((s.preg.due - Z.step) / 200))} мес.` : "";
+  const body = `«${s.th}»\n\n§7Отношения с тобой:§r ${status(s, GOD_ID)}   §7Характер:§r ${personalityType(s)}   §7Настроение:§r ${moodWord(s)}${preg}\n` +
+    `Дружба ${r.f.toFixed(0)}  Доверие ${r.t.toFixed(0)}  Любовь ${r.l.toFixed(0)}  Обида ${r.r.toFixed(0)}`;
+  const f = new ActionFormData().title(`§1${s.royal ? "§6" : ""}${s.name}`).body(body);
+  const acts = [];
+  const add = (label, id) => { f.button(label); acts.push(id); };
+  add("§6Сказать...", "say");
+  add("Поговорить о...", "talk");
+  const giftable = (t) => FLOWERS.includes(t.replace("minecraft:", "")) || /diamond|emerald|gold_ingot|amethyst|herbal_tea|beef|porkchop|chicken|mutton|bread|apple|berries|carrot|potato|salmon|cod/.test(t);
+  if (held && giftable(held.typeId)) add(`Подарить: ${held.nameTag || held.typeId.replace("minecraft:", "").replace("fl:", "")}`, "gift");
+  add("Иди за мной", "follow"); add("Жди здесь", "stay"); add("Иди спать", "sleep");
+  add("Разум и действия", "mind");
+  const res = await f.show(p).catch(() => null);
+  if (!res || res.canceled) return;
+  const act = acts[res.selection];
+  if (act === "say") {
+    const m = await new ModalFormData().title(`Сказать ${s.name}`).textField("Твои слова услышат все люди в 16 блоках", "Привет").show(p).catch(() => null);
     if (m && !m.canceled && m.formValues?.[0]) godSpeaks(p, String(m.formValues[0]));
-  } else if (r.selection === 1) soulMenu(p, s);
+  } else if (act === "talk") {
+    const tf = new ActionFormData().title(`Поговорить с ${s.name}`);
+    for (const o of TALK) tf.button(o.ru);
+    const t = await tf.show(p).catch(() => null);
+    if (!t || t.canceled) return;
+    if (s.wife && M.flags.netSeen) { askWife(`${M.god?.name || "Вождь"} говорит тебе: ${TALK[t.selection].ru}`); return; }
+    const reply = talk(s, TALK[t.selection]);
+    s.th = reply;
+    world.sendMessage(`§e<${s.name}>§f ${reply}`);
+  } else if (act === "gift") {
+    const inv = p.getComponent("minecraft:inventory").container, it = inv.getItem(p.selectedSlotIndex);
+    if (!it) return;
+    let reply = gift(s, it.typeId);
+    if (it.typeId === "fl:herbal_tea") { s.contra = Z.step + 200 * 3; reply = "Горький... Выпью, раз ты просишь."; s.remember("Вождь дал мне травяной отвар."); }
+    else if (!reply) { s.give(/bread/.test(it.typeId) ? "bread" : /apple/.test(it.typeId) ? "apple" : /berries/.test(it.typeId) ? "berries" : "cooked_meat", 1); bump(s, GOD_ID, { f: 3, t: 2 }); reply = s.hunger > 0.5 ? "Еда! Ты так заботишься обо мне." : "Спасибо, оставлю на потом."; }
+    if (it.amount > 1) { it.amount--; inv.setItem(p.selectedSlotIndex, it); } else inv.setItem(p.selectedSlotIndex, undefined);
+    s.th = reply;
+    world.sendMessage(`§e<${s.name}>§f ${reply}`);
+  } else if (act === "follow" || act === "stay" || act === "sleep") {
+    // слушается или нет — зависит от доверия, обиды и характера
+    const obey = s.wife ? 1 : r.t / 100 + 0.3 - r.r / 120 + (s.royal ? 0.2 : 0);
+    if (Math.random() < obey) {
+      s.task = act === "stay" ? { k: SK.SLEEP, t: 0, done: false, stay: true } : { k: act === "follow" ? SK.FOLLOW : SK.SLEEP, t: 0, done: false, ordered: true };
+      if (act === "stay") s.hold = 300;
+      s.th = act === "follow" ? "Иду." : act === "stay" ? "Хорошо, подожду здесь." : "Пойду отдохну.";
+    } else s.th = r.r > 40 ? "Не указывай мне." : "Не сейчас.";
+    world.sendMessage(`§e<${s.name}>§f ${s.th}`);
+  } else if (act === "mind") soulMenu(p, s);
 }
 world.afterEvents.playerInteractWithEntity.subscribe((ev) => {
   if (ev.target?.typeId !== SOUL) return;
@@ -197,6 +272,7 @@ world.afterEvents.entityHurt.subscribe((ev) => {
   s.lastAttacker = isGod ? "god" : by ? "monster" : null;
   s.th = isGod ? "Бог ударил меня!" : by ? "Чудовище напало!" : "Больно!";
   s.remember(isGod ? "Меня ударил Бог." : by ? "На меня напало чудовище." : "Мне было больно.");
+  if (isGod) bump(s, GOD_ID, { t: -12, r: 18, f: -4, l: -3 });
 });
 
 // --- кристаллы ---

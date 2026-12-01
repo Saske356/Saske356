@@ -369,12 +369,14 @@ async function settingsMenu(p) {
     .button(`Речь душ в чате: ${Store.UI.chatSpeech ? "§aвкл" : "§cвыкл"}`)
     .button(`Генезис (первые 10 лет): ${M.flags.noGenesis ? "§cвыкл" : "§aвкл"}`)
     .button("Посадить человека здесь")
+    .button("§dБиология и отношения")
     .button("Назад"));
   if (!r) return;
   if (r.selection === 0) { Store.UI.showThoughts = !Store.UI.showThoughts; return settingsMenu(p); }
   if (r.selection === 1) { Store.UI.chatSpeech = !Store.UI.chatSpeech; return settingsMenu(p); }
   if (r.selection === 2) { M.flags.noGenesis = !M.flags.noGenesis; return settingsMenu(p); }
   if (r.selection === 3) { founderAt(p.location); return; }
+  if (r.selection === 4) return bioMenu(p);
   if (r.selection === 99) {
     const c = await show(p, new ActionFormData().title("Переселение").body("Мир душ будет создан заново вокруг тебя. Люди сохранят разум и память, но окажутся в незнакомом месте. Старые постройки останутся на прежнем месте.").button("§6Переселить").button("Отмена"));
     if (c?.selection === 0) startInit(p.location, { keepSouls: true, size: W });
@@ -384,3 +386,18 @@ async function settingsMenu(p) {
 }
 
 void world; void get;
+
+async function bioMenu(p) {
+  const F = M.flags;
+  const r = await show(p, new ActionFormData().title("§dБиология и отношения")
+    .body("Настройки мира. Всё остальное — гены и жизнь самих людей.")
+    .button(`Срок беременности: ${F.pregMonths ?? 9} мес.`)
+    .button(`Шанс зачатия: ×${F.conceiveMul ?? 1}`)
+    .button("Назад"));
+  if (!r) return;
+  const cyc = (v, list) => list[(list.indexOf(v) + 1) % list.length];
+  if (r.selection === 0) F.pregMonths = cyc(F.pregMonths ?? 9, [6, 9, 12]);
+  else if (r.selection === 1) F.conceiveMul = cyc(F.conceiveMul ?? 1, [0, 0.5, 1, 2]);
+  else return settingsMenu(p);
+  return bioMenu(p);
+}

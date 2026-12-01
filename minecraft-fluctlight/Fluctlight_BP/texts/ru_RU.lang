@@ -5,3 +5,4 @@ item.fl:memory_shard.name=Кристалл Памяти
 entity.fl:beast.name=Зверь
 entity.fl:shade.name=Тень
 action.interact.fl_talk=Поговорить
+item.fl:herbal_tea.name=Травяной отвар
