@@ -5,7 +5,7 @@ import { Z, W, D, T, CMD_DEFS, KINDS, inside, get, set, surfaceY, standable } fr
 import { hooks, M, ITEM_RU, DRIVE_RU, describe, habits, role, archive, conceiveWithGod, chronicle, GOD_ID } from "./soul.js";
 import { dictionary, sounds, translate } from "./lang.js";
 import * as Store from "./store.js";
-import { RT, startInit, startJump, stopJump, toGrid, founderAt, extractTo, dimension, removeSoul } from "./live.js";
+import { RT, startInit, startJump, stopJump, toGrid, founderAt, extractTo, dimension, removeSoul, resetWorld } from "./live.js";
 
 const fl = Math.floor;
 const bar = (v, n = 10) => { const k = Math.max(0, Math.min(n, Math.round(v * n))); return "§a" + "■".repeat(k) + "§8" + "■".repeat(n - k) + "§r"; };
@@ -369,6 +369,7 @@ async function settingsMenu(p) {
     .button("Посадить человека здесь")
     .button("§dБиология и отношения")
     .button("Проверить разум жены (ИИ)")
+    .button("§cНачать историю заново")
     .button("Назад"));
   if (!r) return;
   if (r.selection === 0) { Store.UI.showThoughts = !Store.UI.showThoughts; return settingsMenu(p); }
@@ -377,6 +378,11 @@ async function settingsMenu(p) {
   if (r.selection === 3) { founderAt(p.location); return; }
   if (r.selection === 4) return bioMenu(p);
   if (r.selection === 5) { return hooks.checkAI?.(p); }
+  if (r.selection === 6) {
+    const c = await show(p, new ActionFormData().title("§cНачать заново?").body("Все люди, жена, дети, летопись и память жены будут стёрты. Банк душ останется. Постройки в мире останутся. Отменить нельзя.").button("§cДа, стереть всё").button("Отмена"));
+    if (c?.selection === 0) resetWorld();
+    return;
+  }
   if (r.selection === 99) {
     const c = await show(p, new ActionFormData().title("Переселение").body("Мир душ будет создан заново вокруг тебя. Люди сохранят разум и память, но окажутся в незнакомом месте. Старые постройки останутся на прежнем месте.").button("§6Переселить").button("Отмена"));
     if (c?.selection === 0) startInit(p.location, { keepSouls: true, size: W });

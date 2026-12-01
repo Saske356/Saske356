@@ -485,3 +485,27 @@ export function releaseFrom(player, item, slot) {
   chronicle(`${s.name} вернулся в мир из кристалла памяти.`, true);
   Store.saveAll();
 }
+
+// ---------------------------------------------------------------------
+//  Начать историю заново: все люди и их мир стираются (Банк душ остаётся)
+// ---------------------------------------------------------------------
+export function resetWorld() {
+  if (RT.jump) RT.jump = null;
+  RT.init = null;
+  for (const r of RT.ents.values()) try { r.e.remove(); } catch { }
+  RT.ents.clear();
+  try { for (const e of dim().getEntities({ type: SOUL })) e.remove(); } catch { }
+  try {
+    for (const id of world.getDynamicPropertyIds()) {
+      if ((id.startsWith("fl3:") || id.startsWith("fl4:")) && !id.startsWith("fl4:bank")) world.setDynamicProperty(id, undefined);
+    }
+  } catch { try { world.setDynamicProperty("fl3:meta", undefined); } catch { } }
+  for (const k of Object.keys(M)) if (!["souls"].includes(k)) delete M[k];
+  M.souls.clear();
+  Object.assign(M, { nextId: 1, year: 0, births: 0, maxGen: 1, deaths: {}, chronicle: [], firsts: {}, cmds: [], syl: [], lang: [], flags: {}, events: [], people: {}, hist: [], trade: {} });
+  Object.assign(Z, { ready: false, cells: null, top: null, origin: null, crops: new Map(), bushes: new Map(), saplings: new Map(), torches: new Set(), texts: new Map(), fires: new Map(), dirty: new Set(), beasts: [], shades: [], nextCre: 1, step: 0 });
+  Store.UI.speed = 1;
+  // память жены в пакете «Разум жены» тоже стирается
+  system.run(() => { try { dim().runCommand("scriptevent fl:reset all"); } catch { } });
+  world.sendMessage("§eИстория стёрта. Используй Кристалл → «Начать историю здесь».");
+}

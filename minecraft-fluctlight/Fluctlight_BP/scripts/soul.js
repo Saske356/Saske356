@@ -298,7 +298,12 @@ export function soulStep(s, souls, byId, lazy = false) {
   const here = get(s.x, s.y, s.z);
   if (here === T.FIRE) { s.hurt(2, null, "fire"); s.th = "Горю!"; }
   else if (here === T.LAVA) { s.hurt(6, null, "fire"); s.th = "Жжёт!"; }
-  if (get(s.x, s.y + 1, s.z) === T.WATER) { s.breath--; if (s.breath < 0) s.hurt(1, null, "drown"); } else s.breath = 20;
+  if (get(s.x, s.y + 1, s.z) === T.WATER) {
+    // рефлекс: под водой — всплыть к воздуху
+    const up = get(s.x, s.y + 2, s.z);
+    if (s.y + 2 < 24 && (up === T.WATER || up === T.AIR)) { s.y++; s.th = "Воздуха!.."; }
+    s.breath--; if (s.breath < 0) s.hurt(1, null, "drown");
+  } else s.breath = 20;
   if (s.age > s.ge.life) s.hurt(0.03, null, "age");
   if (s.ge.sick && Math.random() < 0.0004) { s.hurt(1, null, "disease"); s.th = "Что-то болит внутри..."; }
   // беременность: при голоде, ранах и болезни плод может погибнуть

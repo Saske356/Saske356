@@ -62,6 +62,7 @@ system.runInterval(() => {
 let busy = false;
 system.afterEvents.scriptEventReceive.subscribe((e) => {
   if (e.id === "fl:ping") { system.run(() => { try { world.getDimension("overworld").runCommand("scriptevent fl:pong " + (KEY() ? "key" : "nokey")); } catch { } }); selfCheck((t) => world.sendMessage(t)); return; }
+  if (e.id === "fl:reset") { mem = { history: [], facts: [] }; saveMem(); return; }
   if (e.id !== "fl:ask" || busy) return;
   let q; try { q = JSON.parse(e.message); } catch { return; }
   if (!KEY()) { world.sendMessage("§c[Разум жены] Нет ключа."); return; }
