@@ -62,7 +62,12 @@ export const ITEM_RU = {
   furnace: "печь", glass: "стекло", door: "дверь", bed: "лежанка", book: "чистая книга", written_book: "исписанная книга",
 };
 export const ITEMS = Object.keys(ITEM_RU);
-const FOOD = { cooked_meat: 0.5, bread: 0.4, meat: 0.22, apple: 0.18, berries: 0.15, wheat: 0.06, elixir: 0.1 };
+// питательность: готовое мясо и хлеб сытнее ягод и яблок, сырое зерно почти не кормит
+const FOOD = { cooked_meat: 0.55, bread: 0.45, meat: 0.3, apple: 0.2, berries: 0.18, wheat: 0.06, elixir: 0.1 };
+// голод: 1 реальная минута при x1 = 120 шагов. Взрослый полностью сыт -> 0.6 за ~9 мин, до смерти от голода ~15 мин;
+// ребёнок голодает быстрее (~12 мин), беременная - на четверть быстрее
+const HUNGER_ADULT = 1 / 1800, HUNGER_CHILD = 1 / 1500, HUNGER_BABY = 0.0008;
+const WARN_EVERY = 360; // шагов (3 реальные минуты) между жалобами Вождю
 const PLACE = { dirt: T.GROUND, planks: T.PLANKS, stone: T.COBBLE, wood: T.LOG, sand: T.SAND, torch: T.TORCH, furnace: T.FURNACE, glass: T.GLASS, door: T.DOOR, bed: T.BED };
 const WEAPON = { iron_sword: 5, stone_sword: 3, wooden_sword: 2, stone_tool: 1.5 };
 // Тайные рецепты мира (души их не знают — только пробуют). fire — нужен огонь рядом, furnace — печь рядом.
@@ -346,16 +351,16 @@ export function soulStep(s, souls, byId, lazy = false) {
       if (f) { carrier.take(f); s.hunger = Math.max(0, s.hunger - 0.35); carrier.rAcc += 0.05 * carrier.ge.att; }
     }
     if (!nursing && carrier) fed = s.hunger < 0.4;
-    s.hunger = clamp(s.hunger + (nursing ? -0.004 : fed ? 0 : 0.0025), 0, 1);
+    s.hunger = clamp(s.hunger + (nursing ? -0.004 : fed ? 0 : HUNGER_BABY), 0, 1);
     if (!nursing && s.hunger > 0.4 && Object.keys(FOOD).some((k) => s.inv[k])) eat(s); // у самого есть еда — ест сам
-    if (nursing) { mom.hunger = Math.min(1, mom.hunger + 0.0012); mom.rAcc += 0.01 * mom.ge.att; }
+    if (nursing) { mom.hunger = Math.min(1, mom.hunger + 0.0005); mom.rAcc += 0.01 * mom.ge.att; }
     if (s.hunger >= 1) s.hurt(0.05, null, "famine");
     s.th = parentNear ? "Тепло... рядом кто-то родной." : s.hunger > 0.6 ? "Плачет от голода." : "Спит.";
     return;
   }
-  s.hunger = clamp(s.hunger + (s.isChild() ? 1 / 1000 : 1 / 800), 0, 1);
+  s.hunger = clamp(s.hunger + (s.isChild() ? HUNGER_CHILD : HUNGER_ADULT) * (s.preg ? 1.25 : 1), 0, 1);
   if (s.wife) {
-    if (s.hunger > 0.8 && !s.hungerWarned) { s.hungerWarned = true; if (hooks.onWarn) hooks.onWarn(`§e${s.name} очень голодна.`); }
+    if (s.hunger > 0.85 && !s.hungerWarned && Z.step - (s.warnAt ?? -1e9) >= WARN_EVERY) { s.hungerWarned = true; s.warnAt = Z.step; if (hooks.onWarn) hooks.onWarn(`§e${s.name} очень голодна.`); }
     else if (s.hunger < 0.5) s.hungerWarned = false;
   }
   s.fatigue = clamp(s.fatigue + 1 / 420, 0, 1);
@@ -787,8 +792,15 @@ function harvestAt(s, x, y, z) {
 const isBad = (s, key) => !!s.bad && (s.bad[key] || 0) > Z.step;
 const markBad = (s, key) => { s.bad = s.bad || {}; for (const k of Object.keys(s.bad)) if (s.bad[k] <= Z.step) delete s.bad[k]; s.bad[key] = Z.step + 300; };
 
+// съесть конкретную еду (подарок Вождя): кладёт в инвентарь и сразу ест
+export function eatGift(s, it) {
+  if (!FOOD[it]) return false;
+  s.give(it, 1);
+  const keep = s.sel; s.sel = it; eat(s); if (keep && s.inv[keep]) s.sel = keep;
+  return true;
+}
 function eat(s) {
-  let it = s.sel && FOOD[s.sel] ? s.sel : Object.keys(FOOD).find((k) => s.inv[k]);
+  let it = s.sel && FOOD[s.sel] && s.inv[s.sel] ? s.sel : Object.keys(FOOD).find((k) => s.inv[k]);
   if (!it) return;
   s.take(it);
   const before = s.hunger;
@@ -1461,7 +1473,7 @@ function actTask(s, task, souls) {
           if (!r) return;
         }
         a.near = true;
-        s.pose = 2; s.poseAt = { x: Math.floor(a.wx) + 0.5, y: a.wy, z: Math.floor(a.wz) + 0.5 };
+        s.pose = 2; s.poseAt = { x: a.px != null ? a.px : Math.floor(a.wx) + 0.5, y: a.wy, z: a.pz != null ? a.pz : Math.floor(a.wz) + 0.5, yaw: a.yaw, hx: a.hx, hz: a.hz };
         face(s, bx, bz);
         a.night = isNight();
       } else if (a.wx == null && s.pose !== 2) { s.pose = 2; s.poseAt = null; a.night = isNight(); }

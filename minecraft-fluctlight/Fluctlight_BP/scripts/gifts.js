@@ -99,7 +99,7 @@ export function gift(s, typeId, godId = GOD_ID) {
   const mult = 1 / (1 + 1.1 * rep);
   hi.n += 1; hc.n += 1; tidyHist(s);
   let sc = cat.g ? 0.65 + (g[cat.g] ?? 0.5) * 0.7 : 1;
-  if (cat.id === "food") sc = s.hunger > 0.5 ? 1.8 : 0.8;
+  if (cat.id === "food") sc = s.hunger > 0.25 ? 1.8 : 0.8;
   if (fav) sc *= 2.4;
   const e = {};
   for (const k of Object.keys(cat.e)) e[k] = cat.e[k] > 0 ? cat.e[k] * sc * mult : cat.e[k] * Math.max(0.3, mult) * (wife ? 1.5 : 1);
@@ -113,7 +113,7 @@ export function gift(s, typeId, godId = GOD_ID) {
   let line;
   if (rep > 0.9 && mult < 0.6) line = pick(wife ? REPEATW : REPEAT);
   else if (cat.id === "flower") line = pick(cold ? bank.bad : fav ? bank.fav : bank.ok);
-  else if (cat.id === "food") line = pick(cold ? bank.bad : s.hunger > 0.5 ? bank.hungry : bank.full);
+  else if (cat.id === "food") line = pick(cold ? bank.bad : s.hunger > 0.25 ? bank.hungry : bank.full);
   else line = pick(cold ? bank.bad : bank.ok);
   if (cat.id === "flower") line = sub(line, FLOWER_RU[n]);
   return { say: line, cat: cat.id, mult, fav, item: n };

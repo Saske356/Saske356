@@ -345,6 +345,7 @@ function renderTick(stepFrac) {
       const p = nearestPlayerTo(r.e.location);
       if (p) yaw = -Math.atan2(p.location.x - r.e.location.x, p.location.z - r.e.location.z) * 180 / Math.PI;
     }
+    if (s.pose === 2 && s.poseAt && s.poseAt.yaw != null) yaw = s.poseAt.yaw; // лежит вдоль кровати (ногами к ногам кровати)
     if (r.yaw === undefined) r.yaw = yaw;
     const dyaw = ((yaw - r.yaw + 540) % 360) - 180;
     r.yaw += Math.max(-20, Math.min(20, dyaw));
