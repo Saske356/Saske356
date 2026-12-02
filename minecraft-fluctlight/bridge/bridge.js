@@ -128,12 +128,13 @@ function extractJson(text) {
   }
   const g = (k) => { const m = t.match(new RegExp('"' + k + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)', "s")); return m ? m[1].replace(/\\n/g, " ").replace(/\\"/g, '"').replace(/\\\\/g, "\\") : null; };
   const say = g("say");
-  return say !== null ? { say, do: g("do") ?? "none", remember: g("remember") ?? "" } : null;
+  return say !== null ? { say, do: g("do") ?? "none", remember: g("remember") ?? "", intimate: g("intimate") === true || g("intimate") === "true" } : null;
 }
 const normalize = (o) => ({
   say: String(o?.say ?? "").replace(/\s+/g, " ").trim().slice(0, 300),
   do: normDo(o?.do),
   remember: String(o?.remember ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+  intimate: o?.intimate === true || o?.intimate === "true",
 });
 
 // ---------------------------------------------------------------------
@@ -183,7 +184,7 @@ async function wifeHears(text, who) {
     const heard = `${who === "self" ? "" : (cfg.chiefName || "Вождь") + " говорит тебе: "}${text}`;
     const t0 = Date.now();
     const out = await ask(st, heard);
-    const payload = JSON.stringify({ say: out.say || "", do: out.do || "none", remember: out.remember || "" });
+    const payload = JSON.stringify({ say: out.say || "", do: out.do || "none", remember: out.remember || "", intimate: out.intimate === true });
     // «печатает»: ответ приходит не мгновенно (0.8–3 с)
     const wait = out.say ? Math.min(3000, Math.max(800, 400 + out.say.length * 30)) - (Date.now() - t0) : 0;
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));

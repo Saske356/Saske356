@@ -8,14 +8,14 @@ import { Z, set, fromReal, inside, T, YEAR } from "./grid.js";
 import { M, hooks, front, first } from "./soul.js";
 import * as Store from "./store.js";
 import { RT, tick, toGrid, toWorld, releaseFrom, extractTo, upgradeLaws, SOUL, wanderers } from "./live.js";
-import { SK, fertility, cyclePhase, GOD_ID, conceiveWithGod, chronicle } from "./soul.js";
+import { SK, fertility, cyclePhase, GOD_ID, conceiveWithGod, chronicle, fixLooks } from "./soul.js";
 import { mainMenu, soulMenu, jumpReport } from "./ui.js";
 import { translate, sounds, wordsToSounds } from "./lang.js";
 import { wifeReply, wifeConfront, wifeSnub } from "./wifetalk.js";
 import { ACT } from "./soul.js";
 import { rel, bump, status, TALK, talk, personalityType, moodWord, FLOWERS, relLines, isJealous, coldLevel } from "./relations.js";
 import { gift, giftCat, giftName, giftHelp } from "./gifts.js";
-import { AH, wifeOf, affairOptions, affairCandidate, isGodKin, callAlong, goAlone, scene, processGossip, rivalCheck } from "./affair.js";
+import { AH, wifeOf, affairOptions, affairCandidate, isGodKin, callAlong, goAlone, wifeConsent, wifeIntimacy, scene, processGossip, rivalCheck } from "./affair.js";
 
 let loaded = false, lastChat = 0;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -166,26 +166,46 @@ function affection(p, s, act) {
   // чужая женщина: ласка Вождя на виду у людей — повод для разговоров (и жена может увидеть)
   if (!sad && affairCandidate(s) && (act === "kiss" || act === "hug")) scene(s, act);
 }
-// Ночью жена спит рядом с Вождём — дети бывают сами собой, без кнопок (раз за ночь)
-let lastNightTry = -1;
+// Ночью жена ложится спать. Детей сама собой не бывает: только «Остаться наедине»
 system.runInterval(() => {
   const w = wifeSoul(), p = world.getAllPlayers()[0];
   // наступила ночь — жена бросает дела и ложится
   if (w && Z.ready && Z.realNight && !w.order && w.task && w.task.k !== SK.SLEEP && w.task.k !== SK.FLEE && w.task.k !== SK.FIGHT && w.hunger < 0.7) w.task.done = true;
-  if (!w || !p || !Z.ready || w.preg) return;
-  // вы оба хотите ребёнка: когда она рядом с тобой в плодные дни — зачатие (желание помнит 3 года)
-  if (w.wantChild && Z.step - w.wantChild < YEAR * 3) {
-    const g0 = toGrid(p.location);
-    if (Math.abs(g0.x - w.x) + Math.abs(g0.z - w.z) <= 3 && coldLevel(w) < 1 && fertility(w) > 0 && conceiveWithGod(w)) { w.wantChild = 0; chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false); return; }
-  }
-  if (!Z.realNight) return;
-  const night = Math.floor(world.getAbsoluteTime() / 24000);
-  if (night === lastNightTry) return;
-  const g = toGrid(p.location);
-  if (Math.abs(g.x - w.x) + Math.abs(g.z - w.z) > 3 || w.task?.k !== SK.SLEEP || coldLevel(w) >= 1) return; // обиженная спит отдельно
-  lastNightTry = night;
-  if (Math.random() < 0.6 && conceiveWithGod(w)) chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false);
 }, 100);
+// ---------------------------------------------------------------------
+//  «Остаться наедине»: согласие по отношениям, путь к кровати, экран темнеет, тёплые слова.
+//  Подробностей нет. Зачатие — только здесь.
+// ---------------------------------------------------------------------
+let INT = null; // { id, t0 }
+const hearts = (s, n = 8) => { try { const e = RT.ents.get(s.id)?.e; if (e) for (let i = 0; i < n; i++) e.dimension.spawnParticle("minecraft:heart_particle", { x: e.location.x + (Math.random() - 0.5) * 0.9, y: e.location.y + 1.6 + Math.random() * 0.7, z: e.location.z + (Math.random() - 0.5) * 0.9 }); } catch { } };
+const wsay = (w, line) => { w.th = line; lastLine = line; lastWifeSay = system.currentTick; world.sendMessage(`§d<${w.name}>§f ${line}`); };
+function fadeOut(p) { try { p.runCommand("camera @s fade time 0.6 2 0.8 color 0 0 0"); } catch { } }
+// затемнение, сердечки, после — действие done() и тёплая фраза
+function fadeScene(p, s, done, after) {
+  fadeOut(p); hearts(s, 5);
+  system.runTimeout(() => { let r = null; try { r = done && done(); } catch { } hearts(s, 10); system.runTimeout(() => { const l = after ? (typeof after === "function" ? after(r) : after) : (r && r.say); if (l) { if (s.wife) wsay(s, l); else { s.th = l; world.sendMessage(`§e<${s.name}>§f ${l}`); } } }, 60); }, 30);
+}
+function requestIntimacy(p, w, quiet = false) {
+  if (!w || !w.wife) return false;
+  if (INT) { p.sendMessage?.("§7Вы уже уединяетесь."); return false; }
+  const c = wifeConsent(w);
+  if (!c.ok) { wsay(w, c.say); w.mood = Math.max(-1, w.mood - 0.02); return false; }
+  if (!quiet) wsay(w, c.say);
+  INT = { id: w.id, t0: system.currentTick };
+  doAction(w, "bed");
+  return true;
+}
+system.runInterval(() => {
+  if (!INT) return;
+  const w = wifeSoul(), p = world.getAllPlayers()[0];
+  if (!w || w.id !== INT.id || !p) { INT = null; return; }
+  const el = system.currentTick - INT.t0, g = toGrid(p.location), near = Math.abs(g.x - w.x) + Math.abs(g.z - w.z);
+  if (el > 1500) { INT = null; wsay(w, "Ты куда пропал, любимый?.."); doAction(w, "stand"); return; }
+  if (!(w.pose === 2 || el > 400) || near > 6) return;
+  INT = null;
+  fadeScene(p, w, () => wifeIntimacy(w), (r) => { doAction(w, "stand"); return r.say; });
+}, 10);
+hooks.intimate = (p, s) => { requestIntimacy(p, s); };
 // Без ИИ жена говорит сама — тёплыми фразами о том, что чувствует
 system.runInterval(() => {
   const w = wifeSoul();
@@ -313,6 +333,11 @@ function wifeAct(msg) {
     w.remember(`Я сказала Вождю: «${text.slice(0, 80)}»`);
     world.sendMessage(`§d<${w.name}>§f ${text}`);
   }
+  if (d.intimate === true) {
+    const p = world.getAllPlayers()[0];
+    if (p && requestIntimacy(p, w, !!d.say)) { if (d.remember) w.remember(String(d.remember).slice(0, 80)); return; }
+    if (d.do === "bed" || d.do === "kiss") d.do = "none";
+  }
   doAction(w, d.do);
   if (d.remember) w.remember(String(d.remember).slice(0, 80));
   if (d.feel && typeof d.feel === "object") bump(w, GOD_ID, { f: +d.feel.f || 0, t: +d.feel.t || 0, l: +d.feel.l || 0, r: +d.feel.r || 0 });
@@ -359,7 +384,7 @@ hooks.onCommand = (s, c, words) => {
 
 system.runInterval(() => {
   try {
-    if (!loaded) { loaded = true; if (Store.loadAll()) upgradeLaws(); }
+    if (!loaded) { loaded = true; if (Store.loadAll()) { upgradeLaws(); try { fixLooks(); } catch { } } }
     tick();
   } catch (e) { console.warn("fl: " + e + "\n" + (e?.stack || "")); }
 }, 1);
@@ -393,9 +418,9 @@ function godSpeaks(p, text) {
   if (r.love) { w.mood = Math.min(1, w.mood + 0.05); try { const e = RT.ents.get(w.id)?.e; if (e) e.dimension.spawnParticle("minecraft:heart_particle", { x: e.location.x, y: e.location.y + 2, z: e.location.z }); } catch { } }
   if (r.heal) w.mood = Math.min(1, w.mood + 0.1);
   if (typeof r.mood === "number") w.mood = Math.max(-1, Math.min(1, w.mood + r.mood));
-  if (r.child && !w.preg && coldLevel(w) < 1) { w.wantChild = Z.step; if (near <= 3 && conceiveWithGod(w)) { w.wantChild = 0; chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false); } }
+  if (r.child && !w.preg && coldLevel(w) < 1) w.wantChild = Z.step; // только желание: ребёнок бывает лишь после «Остаться наедине»
   // с ИИ — его ответ; если ИИ молчит — её собственный
-  speakWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`, () => ({ say: r.say, do: r.do, remember: r.remember }));
+  speakWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`, () => ({ say: r.say, do: r.do, remember: r.remember, intimate: !!r.intimate }));
 }
 // --- жена и другие женщины: сплетни, объяснения, внимание мужа ---
 AH.notify = (text) => { if (!RT.jump) world.sendMessage(text); };
@@ -436,6 +461,7 @@ async function talkMenu(p, s) {
   if (held && giftCat(held.typeId)) add(`Подарить: ${giftName(held.typeId)}`, "gift");
   add("Что можно подарить?", "giftinfo");
   if (s.wife || (!s.isChild() && !s.isInfant() && rel(s, GOD_ID).l >= 30)) { add("§dОбнять", "hug"); if (!kin) { add("§dПоцеловать", "kiss"); add("§dСказать «Я люблю тебя»", "love"); } }
+  if (s.wife) add("§dОстаться наедине", "intimate");
   if (ao.call) add("§dПозвать её с собой", "callalong");
   if (ao.alone) add("§dОстаться с ней наедине", "alone");
   add("Иди за мной", "follow"); add("Жди здесь", "stay"); add("Иди спать", "sleep");
@@ -489,7 +515,11 @@ async function talkMenu(p, s) {
     if (Math.abs(g.x - s.x) + Math.abs(g.z - s.z) > (act === "alone" ? 4 : 10)) { p.sendMessage("§7Подойди к ней ближе."); return; }
     const res = act === "callalong" ? callAlong(s) : goAlone(s);
     world.sendMessage(`§e<${s.name}>§f ${res.say}`);
-    if (act === "alone" && res.ok) p.sendMessage("§7Вы остались наедине. Время ушло незаметно...");
+    if (act === "alone" && res.ok) fadeScene(p, s, null, null);
+  } else if (act === "intimate") {
+    const g = toGrid(p.location);
+    if (Math.abs(g.x - s.x) + Math.abs(g.z - s.z) > 6) { p.sendMessage("§7Подойди к ней ближе."); return; }
+    requestIntimacy(p, s);
   } else if (act === "follow" || act === "stay" || act === "sleep") {
     // слушается или нет — зависит от доверия, обиды и характера
     const kn = s.wife && s.knowsAffair && !s.knowsAffair.forgiven;

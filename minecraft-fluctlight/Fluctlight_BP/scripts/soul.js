@@ -134,21 +134,49 @@ export function randomGenes(sex = null) {
   });
 }
 export const genomeOf = (g) => g.gn || (g.gn = genomeFromTraits(g));
+// Внешность: голова и тело — из пула слотов своего пола; чем чаще слот у родителей, тем он вероятнее.
+// Слот 7 (облик Вождя) сыновьям достаётся редко, слот 3 (облик жены) — дочерям иногда; чужим они не достаются вовсе.
+export const LOOK_POOL = { 0: [0, 1, 7], 1: [2, 3, 4, 5, 6] };
+export function rollSlot(sex, kin = [], not = -1) {
+  const pool = LOOK_POOL[sex === 0 ? 0 : 1], rare = sex === 0 ? 7 : 3;
+  const ws = pool.map((k) => (k === not ? 0 : k === rare ? (kin.includes(k) ? (sex === 0 ? 0.15 : 0.5) : 0) : 1 + 1.5 * kin.filter((x) => x === k).length));
+  let r = Math.random() * ws.reduce((x, y) => x + y, 0);
+  for (let i = 0; i < pool.length; i++) { r -= ws[i]; if (r < 0) return pool[i]; }
+  return pool[0];
+}
+export function rollLook(sex, kin = []) {
+  const head = rollSlot(sex, kin);
+  let body = rollSlot(sex, kin);
+  if (head === body && (head === 3 || head === 7)) body = rollSlot(sex, kin, head); // точная копия жены/Вождя — нет
+  return { head, body };
+}
+// Однократно: у старых душ (кроме жены), что точь-в-точь копии слота 3 или 7, внешность перебрасывается
+export function fixLooks() {
+  if (M.flags.looksFixed) return 0;
+  M.flags.looksFixed = true;
+  let n = 0;
+  for (const s of M.souls.values()) {
+    if (s.wife) continue;
+    const h = headOf(s.ge), b = bodyOf(s.ge);
+    if (h === b && (h === 3 || h === 7)) { const l = rollLook(s.ge.sex ?? 0, [h]); s.ge.head = l.head; s.ge.body = l.body; n++; }
+  }
+  return n;
+}
 export function childGenes(a, b) {
   const mom = (a.sex ?? 1) === 1 ? a : b, dad = mom === a ? b : a;
   const mut = (v, s, lo, hi) => clamp(v + (Math.random() < 0.04 ? rnd(-0.6, 0.6) : rnd(-s, s)), lo, hi);
   const mix = (k) => (Math.random() < 0.5 ? a[k] : b[k]);
   const rx = {};
   for (const k of ["eat", "use", "flee", "rest", "mate"]) rx[k] = mut(Math.random() < 0.5 ? (a.rx?.[k] ?? 1) : (b.rx?.[k] ?? 1), 0.2, 0, 4);
-  // голова (волосы, лицо) — от одного родителя, одежда — от другого; редко всё от одного
-  const hp = Math.random() < 0.5 ? a : b, bp = Math.random() < 0.9 ? (hp === a ? b : a) : hp;
-  return fromGenome(childGenome(genomeOf(mom), genomeOf(dad)), {
+  const g = fromGenome(childGenome(genomeOf(mom), genomeOf(dad)), {
     temp: mut(mix("temp") ?? 1, 0.1, 0.2, 2.5), lr: mut(mix("lr") ?? 0.01, 0.003, 0.0005, 0.06), rx,
     skin: Math.random() < 0.05 ? Math.floor(Math.random() * 4) : (mix("skin") ?? 0),
     hair: Math.random() < 0.05 ? Math.floor(Math.random() * 6) : (mix("hair") ?? 0),
-    head: headOf(hp), body: bodyOf(bp),
     iw: NN.mutateWeights(a.iw, b.iw),
   });
+  const look = rollLook(g.sex ?? 0, [headOf(a), bodyOf(a), headOf(b), bodyOf(b)]);
+  g.head = look.head; g.body = look.body;
+  return g;
 }
 
 // ---------------------------------------------------------------------

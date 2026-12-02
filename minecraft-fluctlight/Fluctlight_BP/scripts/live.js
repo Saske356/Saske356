@@ -149,8 +149,7 @@ export function wanderers() {
       const x = Math.round(s.x + Math.cos(a) * r), zz = Math.round(s.z + Math.sin(a) * r), yy = surfaceY(x, zz);
       if (!standable(x, yy, zz)) continue;
       const w = Soul.create({ x, y: yy, z: zz, age: 16 + Math.random() * 8, genes: randomGenes(sex) });
-      const k = slots[Math.floor(Math.random() * slots.length)];
-      w.ge.head = k; w.ge.body = k; w.hunger = 0.4; w.stranger = true;
+      w.ge.head = slots[Math.floor(Math.random() * slots.length)]; w.ge.body = slots[Math.floor(Math.random() * slots.length)]; w.hunger = 0.4; w.stranger = true;
       w.remember(sex === 1 ? "Я пришла издалека. Здесь живут люди." : "Я пришёл издалека. Здесь живут люди.");
       archive(w);
       chronicle(`Издалека ${sex === 1 ? "пришла чужая женщина" : "пришёл чужой мужчина"} — ${w.name}.`, true);

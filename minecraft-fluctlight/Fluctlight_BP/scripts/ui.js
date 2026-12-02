@@ -169,12 +169,7 @@ export async function soulMenu(p, s) {
       const g = toGrid(p.location);
       if (Math.abs(g.x - s.x) + Math.abs(g.z - s.z) > 3) { p.sendMessage("§7Подойди к ней ближе."); return; }
       if (s.preg) { p.sendMessage(`§7${s.name} уже ждёт ребёнка.`); return; }
-      if (coldLevel(s) >= 1) { p.sendMessage(`§7${s.name} обижена и не хочет сейчас. Помирись с ней.`); return; }
-      if (conceiveWithGod(s)) { chronicle(`${s.name}, жена Вождя, ждёт наследника.`, true); p.sendMessage(`§6${s.name} ждёт ребёнка.`); }
-      else {
-        const left = Math.max(5, Math.round(((0.4 - cyclePhase(s) + 1) % 1) * 100 / Math.max(1, Store.UI.speed || 1)));
-        p.sendMessage(s.age > 44 + (s.ge.fert ?? 1) * 6 ? `§7${s.name} уже не может иметь детей.` : fertility(s) > 0 ? "§7В этот раз не получилось. Попробуй ещё раз." : `§7Сейчас не её дни. Попробуй примерно через ${left} сек.`);
-      }
+      if (hooks.intimate) hooks.intimate(p, s); // то же, что «Остаться наедине»
       return;
     }
     case "upd": return soulMenu(p, s);

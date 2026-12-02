@@ -63,6 +63,7 @@ export function normalize(o) {
     say: String(o?.say ?? "").replace(/\s+/g, " ").trim().slice(0, 300),
     do: normDo(o?.do),
     remember: String(o?.remember ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+    intimate: o?.intimate === true || o?.intimate === "true",
   };
 }
 
@@ -169,7 +170,7 @@ async function think(q) {
   if (mem.history.length > HIST_MAX) mem.history.splice(0, mem.history.length - HIST_MAX);
   if (out.remember) { mem.facts.push(out.remember.slice(0, 120)); if (mem.facts.length > 50) mem.facts.shift(); }
   saveMem();
-  const payload = JSON.stringify({ say: out.say, do: out.do, remember: out.remember, src: "net" });
+  const payload = JSON.stringify({ say: out.say, do: out.do, remember: out.remember, intimate: out.intimate === true, src: "net" });
   // «печатает»: ответ приходит не мгновенно (0.8–3 с), время ожидания модели засчитывается
   const target = out.say ? Math.min(3000, Math.max(800, 400 + out.say.length * 30)) : 0;
   const ticks = Math.max(0, Math.round((target - (Date.now() - t0)) / 50));
