@@ -21,7 +21,7 @@ export async function mainMenu(p) {
   }
   if (!Z.ready) {
     const r = await show(p, new ActionFormData().title("§1Кристалл Наблюдателя")
-      .body(RT.init ? "Мир пробуждается..." : "Людей ещё нет.\n\nИстория начнётся там, где стоишь ты — хоть в доме, хоть в пещере. Вокруг тебя появятся первые люди: двое мужчин и пять женщин. Ты — их Вождь, бессмертный Бог.\n\nВремя будет стоять, пока ты не выберешь себе жену.")
+      .body(RT.init ? "Мир пробуждается..." : "Людей ещё нет.\n\nИстория начнётся там, где стоишь ты — хоть в доме, хоть в пещере. Вокруг тебя появятся первые люди: твоя жена. Ты — её Вождь и муж, бессмертный Бог. Остальных людей мир увидит позже — когда у вас родятся дети или придут чужие.")
       .button("§6Начать историю здесь").button("Закрыть"));
     if (r?.selection === 0) startInit(p.location, { founders: true, player: p });
     return;
@@ -153,7 +153,9 @@ export async function soulMenu(p, s) {
   if (!r) return;
   switch (acts[r.selection]) {
     case "wed": {
-      M.god.spouse = s.id; s.royal = true;
+      const prev = M.god.spouse != null ? M.souls.get(M.god.spouse) : null;
+      if (prev && prev !== s) { prev.wife = false; if (prev.spouse === GOD_ID) prev.spouse = null; }
+      M.god.spouse = s.id; s.royal = true; s.wife = true; s.spouse = GOD_ID;
       s.remember(`Бог выбрал меня. Я — ${s.sex() === 1 ? "жена" : "муж"} Вождя.`);
       s.th = "Бог выбрал меня...";
       archive(s);
@@ -349,9 +351,9 @@ async function bankMenu(p) {
   mainMenu(p);
 }
 function placeNear(p, s, memory) {
-  const placed = founderAt(p.location, s.name);
+  const placed = founderAt(p.location, s.name, true);
   if (!placed) return false;
-  M.souls.delete(placed.id);
+  M.souls.delete(placed.id); delete M.people[placed.id];
   s.x = placed.x; s.y = placed.y; s.z = placed.z;
   s.remember(memory); s.th = "Где я?..";
   M.souls.set(s.id, s);

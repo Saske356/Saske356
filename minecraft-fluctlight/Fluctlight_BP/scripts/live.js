@@ -5,7 +5,7 @@
 import { world, system, BlockPermutation, ItemStack } from "@minecraft/server";
 import { BUILT } from "./grid.js";
 import { Z, T, W, H, D, I, XYZ, inside, get, set, fromReal, TO_REAL, rebuildTop, makeCommands, makeSyllables, surfaceY, standable, DAY, setSize, CMD_DEFS, NSYM, growTree, isLight } from "./grid.js";
-import { M, Soul, hooks, chronicle, look, archive, headOf, bodyOf, randomGenes, GOD_ID, GOD_LOOK } from "./soul.js";
+import { M, Soul, hooks, chronicle, look, archive, headOf, bodyOf, randomGenes, GOD_ID, GOD_LOOK, shiftHomes } from "./soul.js";
 import { worldStep } from "./sim.js";
 import * as Store from "./store.js";
 
@@ -177,6 +177,7 @@ function finishExpand(it) {
   Z.origin = it.origin; Z.cells = it.cells;
   for (const c of [...M.souls.values(), ...Z.beasts, ...Z.shades]) { c.x += offX; c.z += offZ; }
   for (const s of M.souls.values()) s.visit = [];
+  shiftHomes(offX, offZ);
   rebuildTop();
   RT.init = null;
 
@@ -309,7 +310,7 @@ function adopt(e) {
   }
   founderAt(l, old?.name);
 }
-export function founderAt(l, name) {
+export function founderAt(l, name, quiet = false) {
   const g = toGrid(l);
   if (!inside(g.x, Math.max(0, g.y), g.z)) { world.sendMessage("§cЭто за краем мира душ. Подойди ближе к центру."); return null; }
   let y = g.y;
@@ -318,7 +319,7 @@ export function founderAt(l, name) {
   const s = Soul.create({ x: g.x, y, z: g.z, age: 16 });
   s.hunger = 0.2;
   if (name) s.name = name;
-  chronicle(`Вождь призвал нового человека — ${s.name}.`, true);
+  if (!quiet) chronicle(`Вождь призвал нового человека — ${s.name}.`, true);
   return s;
 }
 
@@ -378,10 +379,29 @@ function onDeaths(dead) {
 // ---------------------------------------------------------------------
 //  Прыжок во времени
 // ---------------------------------------------------------------------
+// настоящие звери и враждебные мобы Minecraft внутри мира душ
+function scanMobs() {
+  Z.prey = [];
+  try {
+    const c = toWorld(W >> 1, H >> 1, D >> 1);
+    for (const t of PREY) for (const e of dim().getEntities({ type: t, location: c, maxDistance: Math.max(W, D) })) {
+      const g = toGrid(e.location);
+      if (inside(g.x, Math.max(0, g.y), g.z)) Z.prey.push({ x: g.x, y: g.y, z: g.z, e, real: true, type: t });
+    }
+  } catch { }
+  Z.mobs = [];
+  try {
+    const c = toWorld(W >> 1, H >> 1, D >> 1);
+    for (const e of dim().getEntities({ families: ["monster"], location: c, maxDistance: Math.max(W, D) })) {
+      const g = toGrid(e.location);
+      if (inside(g.x, Math.max(0, g.y), g.z)) Z.mobs.push({ x: g.x, y: g.y, z: g.z, e, real: true });
+    }
+  } catch { }
+}
 export function startJump(years, player) {
   years = Math.min(years, 20);
   if (RT.jump || !Z.ready) return false;
-  Z.gods = []; Z.mobs = [];
+  Z.gods = [];
   RT.jump = {
     target: Z.step + Math.round(years * 2400), from: Z.step, years, player,
     pop0: M.souls.size, births0: M.births, deaths0: { ...M.deaths }, firsts0: new Set(Object.keys(M.firsts)),
@@ -394,7 +414,9 @@ export function stopJump() { if (RT.jump) RT.jump.target = Z.step; }
 function jumpTick() {
   const j = RT.jump, t0 = Date.now();
   let dead = [];
-  while (Z.step < j.target && Date.now() - t0 < 40) dead = dead.concat(worldStep());
+  if (RT.tick % 10 === 0) scanMobs();
+  let k = 0;
+  while (Z.step < j.target && Date.now() - t0 < 40) { if (++k % 40 === 0 && (Z.mobs.length || Z.prey.length)) refreshMobs(); dead = dead.concat(worldStep()); }
   onDeaths(dead);
   const done = Z.step >= j.target;
   const pct = Math.floor((Z.step - j.from) / Math.max(1, j.target - j.from) * 100);
@@ -425,26 +447,9 @@ export function tick() {
   for (const p of world.getAllPlayers()) { const g = toGrid(p.location); if (inside(g.x, Math.max(0, g.y), g.z)) Z.gods.push({ x: g.x, y: g.y, z: g.z, id: "god:" + p.id, p }); }
   if (RT.tick % 200 === 0) maybeExpand();
   // настоящие враждебные мобы Minecraft внутри мира душ — души их видят и могут бить
-  if (RT.tick % 4 === 0) {
-    Z.prey = [];
-    try {
-      const c = toWorld(W >> 1, H >> 1, D >> 1);
-      for (const t of PREY) for (const e of dim().getEntities({ type: t, location: c, maxDistance: Math.max(W, D) })) {
-        const g = toGrid(e.location);
-        if (inside(g.x, Math.max(0, g.y), g.z)) Z.prey.push({ x: g.x, y: g.y, z: g.z, e, real: true, type: t });
-      }
-    } catch { }
-    Z.mobs = [];
-    try {
-      const c = toWorld(W >> 1, H >> 1, D >> 1);
-      for (const e of dim().getEntities({ families: ["monster"], location: c, maxDistance: Math.max(W, D) })) {
-        const g = toGrid(e.location);
-        if (inside(g.x, Math.max(0, g.y), g.z)) Z.mobs.push({ x: g.x, y: g.y, z: g.z, e, real: true });
-      }
-    } catch { }
-  }
+  if (RT.tick % 4 === 0) scanMobs();
   const rate = RATE[Store.UI.speed] ?? 0.1;
-  if (Store.UI.sky && Store.UI.speed > 1) try { world.setTimeOfDay((tod + Math.min(Store.UI.speed, 20) - 1) % 24000); } catch { }
+  if (Store.UI.sky && Store.UI.speed > 1) try { world.setTimeOfDay((tod + Math.min(Store.UI.speed, 100) - 1) % 24000); } catch { }
   RT.acc += rate;
   const t0 = Date.now();
   let dead = [];

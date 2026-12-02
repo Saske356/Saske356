@@ -4,8 +4,8 @@
 // =====================================================================
 import { world } from "@minecraft/server";
 import * as NN from "./nn.js";
-import { Z, W, D, H, setSize, packCells, unpackCells, rebuildTop, T, BUILT } from "./grid.js";
-import { M, Soul, archive } from "./soul.js";
+import { Z, W, D, H, setSize, packCells, unpackCells, rebuildTop, T, BUILT, YEAR, isLight } from "./grid.js";
+import { M, Soul, archive, GOD_ID } from "./soul.js";
 
 export const FORMAT = 4;
 export const UI = { speed: 1, sky: true, showThoughts: false, chatSpeech: true };
@@ -49,7 +49,13 @@ export function soulFromData(o, { newId = false } = {}) {
     said: (o.said || []).filter((x) => x < 16),
   });
   s.stats = Object.assign({ kills: 0, beasts: 0, shades: 0, gifts: 0, got: 0, crafts: 0, placed: 0, broken: 0, cmds: 0, kids: 0, ate: 0 }, o.stats || {});
+  const oldId = s.id;
   if (newId || M.souls.has(s.id)) s.id = M.nextId++;
+  if (newId) {
+    // вернувшаяся жена Вождя (кристалл, банк, код) остаётся его женой под новым номером
+    if (o.wife && M.god && M.god.spouse === oldId && !M.souls.has(oldId)) { M.god.spouse = s.id; s.wife = true; s.spouse = GOD_ID; }
+    else if (o.wife) { s.wife = false; if (s.spouse === GOD_ID) s.spouse = null; }
+  }
   M.nextId = Math.max(M.nextId, s.id + 1);
   return s;
 }
@@ -82,7 +88,7 @@ function getChunks(prefix, n) {
   return s;
 }
 
-let counts = { grid: 0, souls: 0, aux: 0, people: 0 };
+let counts = { grid: 0, souls: 0, aux: 0, people: 0, meta: 0 };
 export function saveAll() {
   if (!Z.ready) return;
   try {
@@ -93,10 +99,9 @@ export function saveAll() {
       beasts: Z.beasts, shades: Z.shades, nextCre: Z.nextCre, step: Z.step, prot: [...Z.prot].slice(0, 60000),
     }), counts.aux);
     counts.people = putChunks("fl4:people:", JSON.stringify({ people: M.people, hist: M.hist, trade: M.trade }), counts.people);
-    const meta = {
-      format: FORMAT, origin: Z.origin, size: [W, D], ui: UI, counts,
-      M: { god: M.god ? { ...M.god, ge: packGenes(M.god.ge) } : null, godWords: M.godWords, marriages: M.marriages, affairs: M.affairs, nextId: M.nextId, births: M.births, maxGen: M.maxGen, deaths: M.deaths, chronicle: M.chronicle, firsts: M.firsts, cmds: M.cmds, syl: M.syl, lang: M.lang, langBase: M.langBase, flags: M.flags },
-    };
+    const Mp = { god: M.god ? { ...M.god, ge: packGenes(M.god.ge) } : null, godWords: M.godWords, marriages: M.marriages, affairs: M.affairs, nextId: M.nextId, births: M.births, maxGen: M.maxGen, deaths: M.deaths, chronicle: M.chronicle, firsts: M.firsts, cmds: M.cmds, syl: M.syl, lang: M.lang, langBase: M.langBase, flags: M.flags };
+    counts.meta = putChunks("fl4:meta:", JSON.stringify(Mp), counts.meta);
+    const meta = { format: FORMAT, origin: Z.origin, size: [W, D], ui: UI, counts };
     world.setDynamicProperty("fl3:meta", JSON.stringify(meta));
   } catch (e) { console.warn("fl save: " + e); }
 }
@@ -108,8 +113,10 @@ export function loadAll() {
   const v = meta.format || 3;
   Object.assign(UI, meta.ui || {});
   if (v < 4) { UI.showThoughts = false; UI.chatSpeech = true; }
-  counts = Object.assign({ grid: 0, souls: 0, aux: 0, people: 0 }, meta.counts || {});
-  Object.assign(M, meta.M);
+  counts = Object.assign({ grid: 0, souls: 0, aux: 0, people: 0, meta: 0 }, meta.counts || {});
+  let Mp = meta.M;
+  if (counts.meta) { try { Mp = JSON.parse(getChunks("fl4:meta:", counts.meta)); } catch { Mp = meta.M; } }
+  Object.assign(M, Mp || {});
   if (M.god && M.god.ge) M.god.ge = unpackGenes(M.god.ge, 4);
   if (v < 4) {
     // v3: 8 звуков, тайные слова из 8 символов — переносим как есть, новые искусства добавляем
@@ -125,13 +132,13 @@ export function loadAll() {
   Z.crops = new Map(aux.crops || []); Z.bushes = new Map(aux.bushes || []); Z.saplings = new Map(aux.saplings || []);
   Z.texts = new Map(aux.texts || []);
   Z.dirty = new Set(aux.dirty || []); Z.beasts = (aux.beasts || []).map((b) => ({ kind: 0, ...b })); Z.shades = aux.shades || [];
-  Z.nextCre = aux.nextCre || 1; Z.step = aux.step || 0;
+  Z.nextCre = aux.nextCre || 1; Z.step = aux.step || 0; M.year = Z.step / YEAR;
   Z.prot = new Set(aux.prot || []);
   if (!aux.prot) { // мир из старой версии: всё построенное руками — под защитой
     for (let i = 0; i < Z.cells.length; i++) if (BUILT.has(Z.cells[i])) { const x = i % w, y = Math.floor(i / (w * d)), z = Math.floor(i / w) % d; Z.prot.add(`${Z.origin.x + x},${Z.origin.y + y},${Z.origin.z + z}`); }
   }
   Z.torches = new Set();
-  for (let i = 0; i < Z.cells.length; i++) if (Z.cells[i] === T.TORCH) Z.torches.add(i);
+  for (let i = 0; i < Z.cells.length; i++) if (isLight(Z.cells[i])) Z.torches.add(i);
   try { const pp = JSON.parse(getChunks("fl4:people:", counts.people) || "{}"); M.people = pp.people || {}; M.hist = pp.hist || []; M.trade = pp.trade || {}; } catch { }
   M.souls.clear();
   for (const o of JSON.parse(getChunks("fl3:souls:", counts.souls) || "[]")) {

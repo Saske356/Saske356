@@ -59,12 +59,15 @@ export function wordsToSounds(text) {
   const byMeaning = {};
   M.syl.forEach((_, i) => { const m = meaning(i); if (m) byMeaning[STEM(SAY[m.word] || m.word)] = i; });
   for (const raw of text.split(/\s+/)) {
-    const w = STEM(raw);
+    const w = STEM(raw).slice(0, 24);
     if (!w) continue;
     let sym = byMeaning[w];
     if (sym === undefined) {
-      if (M.godWords[w] === undefined) { let h = 0; for (const ch of w) h = (h * 31 + ch.charCodeAt(0)) >>> 0; M.godWords[w] = h % M.syl.length; }
-      sym = M.godWords[w];
+      if (M.godWords[w] === undefined) {
+        let h = 0; for (const ch of w) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        if (Object.keys(M.godWords).length < 300) M.godWords[w] = h % M.syl.length; else sym = h % M.syl.length;
+      }
+      if (sym === undefined) sym = M.godWords[w];
     }
     out.push(sym);
     if (out.length >= 8) break;

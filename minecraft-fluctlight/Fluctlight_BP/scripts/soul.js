@@ -16,7 +16,7 @@ export const M = {
   hist: [],     // летопись в числах: по годам
   trade: {},    // что люди отдают чужим и что получают взамен
 };
-export const hooks = { onCommand: null, onChronicle: null, onUtter: null, onHitGod: null, onHeirBorn: null };
+export const hooks = { onCommand: null, onChronicle: null, onUtter: null, onHitGod: null, onHeirBorn: null, onWarn: null };
 
 // глагол после имени женщины — в женском роде («Гезн провела ночь», а не «провёл»)
 const FEM = { "нашёл": "нашла", "пришёл": "пришла", "прочёл": "прочла", "ушёл": "ушла", "произнёс": "произнесла", "принёс": "принесла" };
@@ -319,12 +319,17 @@ export function soulStep(s, souls, byId, lazy = false) {
     }
     if (!nursing && carrier) fed = s.hunger < 0.4;
     s.hunger = clamp(s.hunger + (nursing ? -0.004 : fed ? 0 : 0.0025), 0, 1);
+    if (!nursing && s.hunger > 0.4 && Object.keys(FOOD).some((k) => s.inv[k])) eat(s); // у самого есть еда — ест сам
     if (nursing) { mom.hunger = Math.min(1, mom.hunger + 0.0012); mom.rAcc += 0.01 * mom.ge.att; }
     if (s.hunger >= 1) s.hurt(0.05, null, "famine");
     s.th = parentNear ? "Тепло... рядом кто-то родной." : s.hunger > 0.6 ? "Плачет от голода." : "Спит.";
     return;
   }
   s.hunger = clamp(s.hunger + (s.isChild() ? 1 / 1000 : 1 / 800), 0, 1);
+  if (s.wife) {
+    if (s.hunger > 0.8 && !s.hungerWarned) { s.hungerWarned = true; if (hooks.onWarn) hooks.onWarn(`§e${s.name} очень голодна.`); }
+    else if (s.hunger < 0.5) s.hungerWarned = false;
+  }
   s.fatigue = clamp(s.fatigue + 1 / 420, 0, 1);
   if (s.hunger >= 1) s.hurt(0.05, null, "famine");
   // безусловный рефлекс: сильный голод + еда в руках = съесть
@@ -406,6 +411,8 @@ export function soulStep(s, souls, byId, lazy = false) {
   s.heardAge++;
   const threat = threatNear(s, souls, 5);
   const urgent = threat && s.task && s.task.k !== SK.FIGHT && s.task.k !== SK.FLEE;
+  // врождённое: сильный голод будит и отрывает от любого дела, кроме поисков еды (приказы Вождя — при самом сильном)
+  if (s.task && !s.task.done && s.hunger > 0.7 && !Object.keys(FOOD).some((k) => s.inv[k]) && ![SK.FORAGE, SK.EAT, SK.HUNT, SK.FARM, SK.FLEE, SK.FIGHT].includes(s.task.k) && (s.hunger > 0.9 || (!s.task.act && !s.task.ordered))) s.task.done = true;
   if (s.task && !s.task.done && !urgent && s.task.t < 400) {
     s.task.t++;
     runSkill(s, s.task, souls, byId);
@@ -426,7 +433,10 @@ export function soulStep(s, souls, byId, lazy = false) {
 function decide(s, sens, souls, byId, near, threat) {
   // приказ Вождя держится, пока он его не отменит (кроме опасности и сильного голода)
   if (s.order && s.order.until && Z.step > s.order.until) s.order = null; // «побыть рядом» проходит само
-  if (s.order && !threat && s.hunger < 0.8 && !(s.order.k === SK.SLEEP && s.fatigue < 0.05 && !isNight())) {
+  const foodInv = Object.keys(FOOD).some((k) => s.inv[k]);
+  // голодная жена, у которой нет еды, не идёт за Вождём — сначала ищет еду (приказ не отменяется, он ждёт)
+  const yieldOrder = s.order && s.order.k === SK.FOLLOW && s.hunger > 0.6 && !foodInv;
+  if (s.order && !threat && s.hunger < 0.8 && !yieldOrder && !(s.order.k === SK.SLEEP && s.fatigue < 0.05 && !isNight())) {
     s.task = { k: s.order.k, t: 0, done: false, ordered: true, stay: s.order.stay };
     if (s.order.act) s.task.act = { ...s.order.act }; // поза/взгляд/лежание на кровати держатся, пока не отменят
     if (s.order.stay) s.hold = 200;
@@ -434,7 +444,6 @@ function decide(s, sens, souls, byId, near, threat) {
   }
   // жена ночью спит (если не голодна и нет опасности) — как любой человек
   if (s.wife && isNight() && !threat && s.hunger < 0.7 && !s.order) { s.task = { k: SK.SLEEP, t: 0, done: false }; return; }
-  syncHomes();
   const g = s.ge, night = isNight();
   const b = new Float32Array(NN.NM);
   const hasFood = sens[39] > 0, beast = Z.prey.some((x) => Math.abs(x.x - s.x) + Math.abs(x.z - s.z) < 16);
@@ -442,7 +451,7 @@ function decide(s, sens, souls, byId, near, threat) {
   const dil = g.dil ?? 0.5, child = s.isChild();
   const tN = threat ? 1 : 0;
   const foodStock = Object.keys(FOOD).reduce((a, k) => a + (s.inv[k] || 0), 0);
-  b[SK.FORAGE] = 2.5 * s.hunger * (0.4 + g.food) + (foodStock < 6 ? 0.3 : -1.5);
+  b[SK.FORAGE] = 2.5 * s.hunger * (0.4 + g.food) + (foodStock < 6 ? 0.3 : -1.5) + (foodStock < 3 && !child ? 0.8 + 3 * s.hunger * s.hunger : 0); // припасов нет — запасаться пора заранее
   b[SK.EAT] = hasFood ? 4 * s.hunger * (0.5 + (g.rx?.eat ?? 1) / 3) - 1 : -5;
   b[SK.HUNT] = child ? -3 : beast ? 1.5 * s.hunger * (0.3 + s.agr()) + 0.4 * s.agr() : -3;
   b[SK.CHOP] = child ? -1 : 0.6 * dil + ((s.inv.wood || 0) + (s.inv.planks || 0) < 8 ? 0.4 : -0.6);
@@ -467,6 +476,7 @@ function decide(s, sens, souls, byId, near, threat) {
     // голодный ребёнок бежит к родным — у них есть еда
     if (child && !hasFood) b[SK.SOCIAL] += d * 1.2;
     for (const k of [SK.EXPLORE, SK.BUILD, SK.CHOP, SK.MINE, SK.CRAFT, SK.FOLLOW, ...(child && !hasFood ? [] : [SK.SOCIAL])]) b[k] -= d;
+    if (!hasFood && s.fatigue < 0.95) b[SK.SLEEP] -= d * 1.2; // голодному не до сна, пока нет еды
   }
   // невозможное (нет еды, нет факела, нет угрозы...) — нельзя выбрать вовсе
   const NO = -100;
@@ -476,6 +486,7 @@ function decide(s, sens, souls, byId, near, threat) {
   if (child || (home && (s.homeQ ?? 0) >= 0.8) || (s.buildFailY != null && M.year - s.buildFailY < 0.4)) b[SK.BUILD] = NO;
   if (s.wife && night) b[SK.SLEEP] += 2.5 + 3 * s.fatigue; // жена ночью ложится спать
   if (s.fatigue < 0.3 && !night) b[SK.SLEEP] = NO;
+  if (s.hunger > 0.85 && !hasFood && !child) for (const k of [SK.SLEEP, SK.EXPLORE, SK.BUILD, SK.CHOP, SK.MINE, SK.CRAFT, SK.FOLLOW, SK.SOCIAL, SK.LIGHT]) b[k] = NO; // на грани голодной смерти — только еда
   if (!threat) { b[SK.FIGHT] = NO; b[SK.FLEE] = NO; }
   if (!Z.gods.length) b[SK.FOLLOW] = NO;
   if (child || !((s.inv.seeds || 0) > 0 || Z.crops.size)) b[SK.FARM] = NO;
@@ -629,7 +640,7 @@ function move(s) {
   if (fall > 3 && get(nx, ty, nz) !== T.WATER) s.hurt((fall - 3) * 2, null, "fall");
   // как в Minecraft: проходя сквозь спелый куст, ягоды сами собираются
   const bi = I(nx, ty, nz);
-  if (get(nx, ty, nz) === T.BUSH && Z.bushes.get(bi) === 0) { s.give("berries", 3); Z.bushes.set(bi, 80); Z.dirty.add(bi); first("gather", `${s.name} собрал ягоды.`); }
+  if (get(nx, ty, nz) === T.BUSH) pickBush(s, bi);
   const key = I(nx, ty, nz);
   if (!s.visit.includes(key)) { s.visit.push(key); if (s.visit.length > 60) s.visit.shift(); s.rAcc += 0.03 * s.ge.cur; }
 }
@@ -714,11 +725,8 @@ function placeFront(s, fx, fy, fz, souls) {
 
 function useFront(s, fx, fy, fz, souls) {
   const i = I(fx, fy, fz), t = get(fx, fy, fz);
-  if (t === T.BUSH && Z.bushes.get(i) === 0) { s.give("berries", 3); Z.bushes.set(i, 80); Z.dirty.add(i); first("gather", `${s.name} сорвал ягоды.`); return; }
-  if (t === T.CROP && Z.crops.get(i) >= 7) {
-    s.give("wheat", 2); s.give("seeds", 1 + (Math.random() < 0.5 ? 1 : 0)); set(fx, fy, fz, T.AIR);
-    first("harvest", `${s.name} собрал урожай пшеницы.`); return;
-  }
+  if (t === T.BUSH && pickBush(s, i)) return;
+  if (t === T.CROP && harvestAt(s, fx, fy, fz)) return;
   if (t === T.LECTERN && Z.texts.get(i)) {
     s.readQ = Z.texts.get(i).sym.slice();
     s.rAcc += 0.3 * s.ge.cur;
@@ -732,6 +740,24 @@ function useFront(s, fx, fy, fz, souls) {
     if (o.isInfant()) { o.hunger = Math.max(0, o.hunger - 0.02); }
   }
 }
+
+// собрать ягоды с кустов (как в Minecraft) и убрать спелые колосья
+function pickBush(s, i) {
+  if (Z.bushes.get(i) !== 0) return false;
+  s.give("berries", 3); Z.bushes.set(i, 80); Z.dirty.add(i); first("gather", `${s.name} собрал ягоды.`);
+  s.foodAt = [s.x, s.z];
+  return true;
+}
+function harvestAt(s, x, y, z) {
+  if (get(x, y, z) !== T.CROP || !(Z.crops.get(I(x, y, z)) >= 7)) return false;
+  s.give("wheat", 2); s.give("seeds", 1 + (Math.random() < 0.5 ? 1 : 0)); set(x, y, z, T.AIR);
+  first("harvest", `${s.name} собрал урожай пшеницы.`);
+  s.foodAt = [s.x, s.z];
+  return true;
+}
+// цель, до которой не добраться, не выбирается заново ~300 шагов
+const isBad = (s, key) => !!s.bad && (s.bad[key] || 0) > Z.step;
+const markBad = (s, key) => { s.bad = s.bad || {}; for (const k of Object.keys(s.bad)) if (s.bad[k] <= Z.step) delete s.bad[k]; s.bad[key] = Z.step + 300; };
 
 function eat(s) {
   let it = s.sel && FOOD[s.sel] ? s.sel : Object.keys(FOOD).find((k) => s.inv[k]);
@@ -1004,6 +1030,10 @@ export function deaths(souls, byId) {
         if ([3, 5, 10, 20].includes(killer.stats.kills)) chronicle(`${killer.name} убил уже ${killer.stats.kills} человек.`, true);
       }
     } else if (cause === "age") first("oldage", `${s.name} первым умер от старости, в ${Math.floor(s.age)} лет.`);
+    if (s.wife || (M.god && M.god.spouse === s.id)) {
+      const why = { famine: "от голода", age: "от старости", murder: s.deathBy?.name ? `от руки ${s.deathBy.name}` : "от чужой руки", fire: "в огне", fall: "разбившись при падении", drown: "утонув", wolf: "от зубов волка", shade: "от тени", disease: "от болезни", birth: "в родах" }[cause] || `(${cause})`;
+      chronicle(`§c${s.name}, жена Вождя, умерла ${why} в ${Math.floor(s.age)} лет.`, true);
+    }
     if (s.spouse != null) { const sp = byId.get(s.spouse) || M.souls.get(s.spouse); if (sp && sp.spouse === s.id) { sp.spouse = null; sp.widow = s.name; } }
     // горе близких
     for (const o of souls) if (o !== s && o.hp > 0 && o.kin.includes(s.id)) {
@@ -1085,9 +1115,9 @@ function findPath(s, goal, R = 22, budget = 2500) {
   const start = [s.x, s.y, s.z];
   if (goal(s.x, s.y, s.z)) return [];
   const prev = new Map([[key(...start), null]]), q = [start];
-  let n = 0;
-  while (q.length && n++ < budget) {
-    const [x, y, z] = q.shift();
+  let n = 0, qi = 0;
+  while (qi < q.length && n++ < budget) {
+    const [x, y, z] = q[qi++];
     for (const [dx, dz] of ADJ) {
       const nx = x + dx, nz = z + dz;
       if (Math.abs(nx - s.x) > R || Math.abs(nz - s.z) > R) continue;
@@ -1129,8 +1159,8 @@ function stepAlong(s, task) {
 const face = (s, x, z) => { const dx = x - s.x, dz = z - s.z; s.dir = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 1 : 3) : (dz > 0 ? 2 : 0); };
 const adjTo = (x, z, r = 1) => (ax, ay, az) => Math.abs(ax - x) + Math.abs(az - z) <= r && !(ax === x && az === z);
 const md = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
-function goTo(s, task, goal, R) {
-  if (!task.path || task.t % 25 === 0) task.path = findPath(s, goal, R);
+function goTo(s, task, goal, R, budget) {
+  if (!task.path || task.t % 25 === 0) task.path = findPath(s, goal, R, budget);
   if (!task.path) { task.done = true; task.fail = true; return false; }
   if (!task.path.length) return true;
   stepAlong(s, task);
@@ -1214,16 +1244,11 @@ function placeCell(s, x, y, z, t) {
   Z.placed.set(protKey(x, y, z), t); Z.houses.add(protKey(x, y, z));
   return true;
 }
-// Карта растёт и сдвигает начало координат — адреса домов (и недостроенные планы) пересчитываем один раз
-let homeOrigin = null;
-function syncHomes() {
-  if (!Z.origin) return;
-  if (homeOrigin && (homeOrigin.x !== Z.origin.x || homeOrigin.z !== Z.origin.z)) {
-    const dx = homeOrigin.x - Z.origin.x, dz = homeOrigin.z - Z.origin.z;
-    for (const h of new Set([...M.souls.values()].map((q) => q.home).filter(Boolean))) { h[0] += dx; h[2] += dz; }
-    for (const q of M.souls.values()) if (q.task && q.task.plan) q.task.done = true;
-  }
-  homeOrigin = { x: Z.origin.x, z: Z.origin.z };
+// Карта растёт и сдвигает начало координат — вызывается из live.finishExpand ровно один раз за расширение:
+// адреса домов сдвигаются, недостроенные планы отменяются
+export function shiftHomes(dx, dz) {
+  for (const h of new Set([...M.souls.values()].map((q) => q.home).filter(Boolean))) { h[0] += dx; h[2] += dz; }
+  for (const q of M.souls.values()) if (q.task && q.task.plan) q.task.done = true;
 }
 // блок, поставленный душой (а не природой)
 const isBuilt = (x, y, z) => { const k = protKey(x, y, z); return Z.houses.has(k) && Z.placed.get(k) === get(x, y, z); };
@@ -1420,9 +1445,21 @@ function runSkill(s, task, souls, byId) {
   switch (task.k) {
     case SK.FORAGE: {
       if (!task.goal) {
-        let best = null, bd = 24;
-        for (const [i, t] of Z.bushes) if (t === 0) { const [x, y, z] = XYZ(i); const d = Math.abs(x - s.x) + Math.abs(z - s.z); if (d < bd) { bd = d; best = [x, y, z, "bush"]; } }
-        for (const [i, st] of Z.crops) if (st >= 7) { const [x, y, z] = XYZ(i); const d = Math.abs(x - s.x) + Math.abs(z - s.z); if (d < bd) { bd = d; best = [x, y, z, "crop"]; } }
+        const search = (R) => {
+          let best = null, bd = R;
+          for (const [i, v] of Z.bushes) if (v === 0) { const [x, y, z] = XYZ(i); const d = Math.abs(x - s.x) + Math.abs(z - s.z); if (d < bd && !isBad(s, i)) { bd = d; best = [x, y, z, "bush"]; } }
+          for (const [i, st] of Z.crops) if (st >= 7) { const [x, y, z] = XYZ(i); const d = Math.abs(x - s.x) + Math.abs(z - s.z); if (d < bd && !isBad(s, i)) { bd = d; best = [x, y, z, "crop"]; } }
+          return best;
+        };
+        let best = search(24);
+        if (!best) best = search(48); // поблизости пусто — ищет дальше
+        if (!best && s.hunger > 0.5) best = search(160); // голод гонит и далеко
+        if (!best && s.foodAt && Math.abs(s.foodAt[0] - s.x) + Math.abs(s.foodAt[1] - s.z) > 14) {
+          // помнит, где в последний раз нашла еду, — идёт туда
+          const dx = s.foodAt[0] - s.x, dz = s.foodAt[1] - s.z, d = Math.hypot(dx, dz), k = Math.min(1, 20 / d);
+          task.k = SK.EXPLORE; task.t = 0; task.goal = [Math.round(s.x + dx * k + (Math.random() - 0.5) * 4), Math.round(s.z + dz * k + (Math.random() - 0.5) * 4)];
+          return;
+        }
         if (!best) {
           // ягод нет — шарит в траве: там попадаются семена (как у игрока)
           if (get(s.x, s.y - 1, s.z) === T.GROUND && Math.random() < 0.25) { s.give("seeds"); first("seeds", `${s.name} нашёл в траве семена.`); }
@@ -1430,13 +1467,17 @@ function runSkill(s, task, souls, byId) {
         }
         task.goal = best;
       }
-      const [gx, gy, gz, kind] = task.goal;
+      const [gx, gy, gz, kind] = task.goal, gi = I(gx, gy, gz);
       if (kind === "bush") {
-        if (Z.bushes.get(I(gx, gy, gz)) !== 0) { task.done = true; if (s.hunger > 0.35) eat(s); return; }
-        if (goTo(s, task, (x, y, z) => x === gx && z === gz && Math.abs(y - gy) <= 1, 26)) task.done = true;
+        if (Z.bushes.get(gi) !== 0) { task.done = true; if (s.hunger > 0.35) eat(s); return; }
+        const dd = Math.abs(gx - s.x) + Math.abs(gz - s.z), R = Math.max(26, dd + 10), bud = Math.min(30000, Math.max(2500, 4 * dd * dd));
+        if (goTo(s, task, (x, y, z) => x === gx && z === gz && Math.abs(y - gy) <= 1, R, bud)) { pickBush(s, gi); task.done = true; }
       } else {
-        if (goTo(s, task, adjTo(gx, gz), 26)) { face(s, gx, gz); useFront(s, ...front(s), souls); task.done = true; }
+        if (get(gx, gy, gz) !== T.CROP || !(Z.crops.get(gi) >= 7)) { task.done = true; return; }
+        const dd = Math.abs(gx - s.x) + Math.abs(gz - s.z), R = Math.max(26, dd + 10), bud = Math.min(30000, Math.max(2500, 4 * dd * dd));
+        if (goTo(s, task, (x, y, z) => adjTo(gx, gz)(x, y, z) && Math.abs(y - gy) <= 1, R, bud)) { face(s, gx, gz); harvestAt(s, gx, gy, gz); task.done = true; }
       }
+      if (task.done && task.fail) markBad(s, gi);
       if (task.done && s.hunger > 0.35) eat(s);
       return;
     }
@@ -1527,7 +1568,11 @@ function runSkill(s, task, souls, byId) {
     case SK.SLEEP: {
       if (task.act) { actTask(s, task, souls); return; }
       if (task.stay) { s.fatigue = Math.max(0, s.fatigue - 1 / 120); if (--s.hold <= 0) task.done = true; return; } // «стой здесь»
-      if (s.home && !(s.x === s.home[0] && s.z === s.home[2])) { const [hx, hy, hz] = s.home; if (get(hx, hy, hz) !== T.AIR && get(hx, hy, hz) !== T.BED) s.home = null; else if (!goTo(s, task, (x, y, z) => x === hx && z === hz && Math.abs(y - hy) <= 1, 30)) return; }
+      if (s.home && !task.fail && !(s.x === s.home[0] && s.z === s.home[2])) {
+        const [hx, hy, hz] = s.home;
+        if (get(hx, hy, hz) !== T.AIR && get(hx, hy, hz) !== T.BED) s.home = null;
+        else if (!goTo(s, task, (x, y, z) => x === hx && z === hz && Math.abs(y - hy) <= 1, 30)) { if (!task.fail) return; task.done = false; } // до дома не дойти — спит где стоит
+      }
       const q = shelterQ(s.x, s.y, s.z), good = q >= 0.7;
       s.fatigue = Math.max(0, s.fatigue - (1 / 90 + q / 60));
       if (s.home && s.x === s.home[0] && s.z === s.home[2]) s.homeQ = q;
@@ -1586,7 +1631,7 @@ function runSkill(s, task, souls, byId) {
     }
     case SK.FARM: {
       const ripe = nearestCell(s, (t, x, y, z) => t === T.CROP && Z.crops.get(I(x, y, z)) >= 7, 12);
-      if (ripe) { if (goTo(s, task, adjTo(ripe[0], ripe[2]), 14)) { face(s, ripe[0], ripe[2]); useFront(s, ...front(s), souls); } return; }
+      if (ripe) { if (goTo(s, task, (x, y, z) => adjTo(ripe[0], ripe[2])(x, y, z) && Math.abs(y - ripe[1]) <= 1, 14)) { face(s, ripe[0], ripe[2]); harvestAt(s, ripe[0], ripe[1], ripe[2]); task.done = true; } return; }
       if (!s.inv.seeds) { task.done = true; return; }
       if (get(fx, fy, fz) === T.AIR && (get(fx, fy - 1, fz) === T.GROUND || get(fx, fy - 1, fz) === T.FARMLAND)) { s.sel = "seeds"; placeFront(s, fx, fy, fz, souls); }
       else { s.dir = (s.dir + 1) % 4; }

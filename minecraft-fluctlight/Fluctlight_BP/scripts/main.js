@@ -36,9 +36,10 @@ hooks.onUtter = (s, utt) => {
 
 // Душа ударила Бога (игрока)
 hooks.wanderers = wanderers;
+hooks.onWarn = (text) => { if (!RT.jump) world.sendMessage(text); };
 hooks.onHeirBorn = (c) => system.run(async () => {
   const p = world.getAllPlayers()[0];
-  if (!p) return;
+  if (!p || RT.jump) return;
   const m = await new ModalFormData().title("§6Родился наследник").textField(`Дай имя ребёнку (${c.sex() === 0 ? "сын" : "дочь"})`, c.name, { defaultValue: c.name }).show(p).catch(() => null);
   const name = m && !m.canceled ? String(m.formValues?.[0] || "").trim().slice(0, 24) : "";
   if (name && ![...M.souls.values()].some((o) => o !== c && o.name === name)) {
@@ -174,7 +175,8 @@ export function checkAI(p) {
   pongAt = -1;
   try { world.getDimension("overworld").runCommand("scriptevent fl:ping x"); } catch { }
   system.runTimeout(() => {
-    if (pongAt >= 0) return;
+    if (pongAt >= 0 || M.flags.aiNoticeShown) return;
+    M.flags.aiNoticeShown = true;
     (p || world).sendMessage("§e[Разум жены] Пакет ИИ не ответил. В одиночной игре это нормально: жена говорит встроенными словами. На сервере: включи в мире «Бета-API», а в config/default/permissions.json разреши \"@minecraft/server-net\".");
   }, 100);
 }
@@ -256,6 +258,7 @@ function wifeAct(msg) {
   if (!w) return;
   let d;
   try { d = JSON.parse(msg); } catch { d = { say: msg }; }
+  if (!d || typeof d !== "object") d = { say: d == null ? "" : String(d) };
   if (d.src === "net") M.flags.netSeen = true;
   if (d.say && !(d.src !== "net" && String(d.say) === lastLine && system.currentTick - lastWifeSay < 200)) {
     const text = String(d.say).slice(0, 300);
