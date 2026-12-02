@@ -6,6 +6,7 @@ import * as NN from "./nn.js";
 import { randomGenome, childGenome, express, genomeFromTraits } from "./genome.js";
 import { rel as relOf, bump, decay as relDecay, witnessAffair } from "./relations.js";
 import { isProt, protKey } from "./grid.js";
+import { socialLine } from "./social.js";
 import { YEAR, Z, T, TN, W, D, get, set, solid, lit, sheltered, solidFor, isNight, I, inside, standable, surfaceY, exposed, nearType, KINDS, CMD_DEFS, NSYM, creatureMove, XYZ } from "./grid.js";
 
 // Общее состояние мира душ (сохраняется)
@@ -16,7 +17,7 @@ export const M = {
   hist: [],     // летопись в числах: по годам
   trade: {},    // что люди отдают чужим и что получают взамен
 };
-export const hooks = { onCommand: null, onChronicle: null, onUtter: null, onHitGod: null, onHeirBorn: null, onWarn: null, onBastardBorn: null };
+export const hooks = { onSocial: null, onCommand: null, onChronicle: null, onUtter: null, onHitGod: null, onHeirBorn: null, onWarn: null, onBastardBorn: null };
 
 // глагол после имени женщины — в женском роде («Гезн провела ночь», а не «провёл»)
 const FEM = { "нашёл": "нашла", "пришёл": "пришла", "прочёл": "прочла", "ушёл": "ушла", "произнёс": "произнесла", "принёс": "принесла" };
@@ -426,6 +427,7 @@ export function soulStep(s, souls, byId, lazy = false) {
   if (s.spouse != null) { if (near.some((o) => o.id === s.spouse)) raw += 0.025 * g.att; }
   if ((Z.step + s.id) % 40 === 0) for (const o of near) {
     if (o.isInfant()) continue;
+    if (!s.isInfant() && Math.abs(o.x - s.x) + Math.abs(o.z - s.z) <= 3 && (s.metAt || 0) + 100 < Z.step && Math.random() < 0.4 && !(s.task && BUSY.has(s.task.k))) passBy(s, o);
     bump(s, o.id, { f: 0.4 * (0.3 + g.soc) + (s.kin.includes(o.id) ? 0.3 : 0), l: !s.isChild() && !o.isChild() && o.sex() !== s.sex() && !s.kin.includes(o.id) ? 0.35 * g.lib : 0 });
   }
   if ((Z.step + s.id) % 240 === 0) { relDecay(s); if (s.annoyed) s.annoyed = Math.max(0, s.annoyed - 240); divorceCheck(s); }
@@ -497,7 +499,8 @@ function decide(s, sens, souls, byId, near, threat) {
   b[SK.FIGHT] = tN ? 3 * s.agr() * s.cou() + (s.hp < 8 ? -2 : 0) : -4;
   b[SK.FLEE] = tN ? 2.5 * (0.3 + g.fear) * (1 - s.cou()) + (s.hp < 8 ? 2 : 0) + (s.preg ? 1.5 : 0) : -4;
   b[SK.FOLLOW] = Z.gods.length ? 0.5 * g.soc + ((s.royal || M.god?.spouse === s.id) ? 1.2 * g.att * (s.wife ? Math.max(0, 1 - relOf(s, GOD_ID).r / 60) : 1) : 0) + (s.heardFrom === -1 && s.heardAge < 30 ? 0.8 : 0) : -4;
-  b[SK.SOCIAL] = 0.4 * g.soc + (s.spouse != null && M.souls.has(s.spouse) ? 0.8 * g.lib + 0.4 * g.att : 0) + (near.length ? 0.2 : 0);
+  b[SK.SOCIAL] = 0.4 * g.soc + (s.spouse != null && M.souls.has(s.spouse) ? 0.8 * g.lib + 0.4 * g.att : 0) + (near.length ? 0.2 : 0)
+    + (!child && (s.metAt || 0) + 160 < Z.step && souls.some((q) => q !== s && !q.isInfant() && Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 12) ? 0.3 + 0.5 * g.soc : 0); // давно не общался — тянет к людям
   b[SK.FARM] = child ? -2 : (s.inv.seeds || 0) > 0 || [...Z.crops.values()].some((v) => v >= 7) ? 0.5 + dil : -3;
   b[SK.LIGHT] = night && (s.inv.torch || 0) > 0 && !lit(s.x, s.y, s.z) ? 1 + g.fear : -4;
   b[SK.EXPLORE] = 0.8 * g.cur - 0.2;
@@ -665,7 +668,7 @@ function move(s) {
   const [nx, ny, nz] = front(s);
   let ty = null;
   if (!solid(get(nx, ny, nz)) && !solid(get(nx, ny + 1, nz))) ty = ny;
-  else if (solid(get(nx, ny, nz)) && !solid(get(nx, ny + 1, nz)) && !solid(get(nx, ny + 2, nz)) && !solid(get(s.x, s.y + 2, s.z))) ty = ny + 1;
+  else if (solid(get(nx, ny, nz)) && get(nx, ny, nz) !== T.FENCE && !solid(get(nx, ny + 1, nz)) && !solid(get(nx, ny + 2, nz)) && !solid(get(s.x, s.y + 2, s.z))) ty = ny + 1;
   if (ty === null || !inside(nx, ty, nz)) return;
   let fall = 0;
   while (ty > 0 && !solid(get(nx, ty - 1, nz)) && get(nx, ty, nz) !== T.WATER && fall < 20) { ty--; fall++; }
@@ -754,6 +757,27 @@ function placeFront(s, fx, fy, fz, souls) {
   else if (t === T.DOOR) first("door", `${s.name} поставил дверь.`);
   else if (t === T.FURNACE) first("furnace_place", `${s.name} сложил печь.`);
   else first("build", `${s.name} поставил ${ITEM_RU[it]} своими руками.`);
+}
+
+// ---- видимая жизнь: встреча двух людей (разворот лицом, реплика над головой, чат рядом с игроком) ----
+const BUSY = new Set([SK.FIGHT, SK.FLEE]);
+function sayTo(s, o, kind, souls) {
+  const L = socialLine(s, o, kind);
+  if (!L) return;
+  s.th = L.line; s.thHold = Z.step + 18;
+  if (hooks.onSocial) hooks.onSocial(s, o, L.line, L);
+}
+function startMeet(s, o, kind) {
+  // собеседник останавливается, если не занят чем-то важным
+  const t = o.task;
+  const free = o.hp > 5 && !o.order && !(o.hold > 0) && !o.preg && o.hunger < 0.85 && !o.isInfant() && !(o.pose || o.lookAt) && !(t && !t.done && (t.act || t.stay || BUSY.has(t.k)));
+  if (free) { o.task = { k: SK.SOCIAL, t: 0, done: false, meetWith: s.id }; o.talkWith = s.id; o.talkUntil = Z.step + 3; face(o, s.x, s.z); }
+  sayTo(s, o, kind);
+}
+// мимоходом: двое сблизились — кивнули друг другу, не останавливаясь
+function passBy(s, o) {
+  s.metAt = Z.step;
+  if (Math.random() < 0.5) sayTo(s, o, "pass");
 }
 
 function useFront(s, fx, fy, fz, souls) {
@@ -1099,6 +1123,7 @@ export function deaths(souls, byId) {
 //  Мысли — окно во внутреннее состояние
 // ---------------------------------------------------------------------
 function think(s, r, night) {
+  if ((s.thHold || 0) > Z.step) return; // реплика разговора ещё над головой
   if (Math.random() > 0.15) return;
   const opts = [];
   if (s.pain > 1.5) opts.push([s.pain, s.lastAttacker ? `Больно! За что?..` : "Больно..."]);
@@ -1174,6 +1199,7 @@ function findPath(s, goal, R = 22, budget = 2500) {
         const f = get(nx, ny, nz), h = get(nx, ny + 1, nz), below = get(nx, ny - 1, nz);
         if (solid(f) || solid(h) || f === T.FIRE || f === T.LAVA) continue;
         if (!solid(below) && f !== T.WATER) continue; // по воде не ходят — только плывут в ней
+        if (below === T.FENCE) continue; // на забор не запрыгнуть
         if (dy === 1 && solid(get(x, y + 2, z))) continue;
         const k = key(nx, ny, nz);
         if (prev.has(k)) break;
@@ -1656,6 +1682,13 @@ function runSkill(s, task, souls, byId) {
       return;
     }
     case SK.SOCIAL: {
+      if (task.meetWith != null) { // меня остановил собеседник: стою, смотрю на него, отвечаю
+        const p = byId.get(task.meetWith);
+        if (!p || md(s, p) > 2 || task.t > 14) { task.done = true; s.talkWith = null; return; }
+        face(s, p.x, p.z); s.talkWith = p.id; s.talkUntil = Z.step + 3;
+        if (task.t === 4) sayTo(s, p, "reply");
+        return;
+      }
       let o = s.spouse != null ? byId.get(s.spouse) : null;
       if (s.isChild() && s.hunger > 0.5) {
         const fed = (q) => Object.keys(FOOD).reduce((a, k) => a + (q.inv[k] || 0), 0);
@@ -1665,11 +1698,18 @@ function runSkill(s, task, souls, byId) {
       if (!o || task.t > 100) { task.done = true; return; }
       if (md(s, o) <= 1 && Math.abs(o.y - s.y) <= 1) {
         face(s, o.x, o.z);
-        const food = Object.keys(FOOD).find((k) => s.inv[k]);
-        if (food && o.hunger > 0.6 && s.hunger < 0.5) { s.sel = food; giveFront(s, ...front(s), souls); }
-        else if (!s.isChild() && !o.isChild() && o.sex() !== s.sex()) mate(s, ...front(s), souls, byId);
-        else useFront(s, ...front(s), souls);
-        task.done = true; return;
+        s.talkWith = o.id; s.talkUntil = Z.step + 3;
+        if (task.meet == null) {
+          task.meet = task.t; s.metAt = o.metAt = Z.step;
+          let kind = null;
+          const food = Object.keys(FOOD).find((k) => s.inv[k]);
+          if (food && o.hunger > 0.6 && s.hunger < 0.5) { s.sel = food; giveFront(s, ...front(s), souls); kind = "gift"; }
+          else if (!s.isChild() && !o.isChild() && o.sex() !== s.sex()) mate(s, ...front(s), souls, byId);
+          else useFront(s, ...front(s), souls);
+          startMeet(s, o, kind);
+        }
+        if (task.t - task.meet >= 9) { task.done = true; s.talkWith = null; }
+        return;
       }
       if (task.t % 5 === 0) task.path = findPath(s, adjTo(o.x, o.z), 30, 2000);
       if (!task.path) { task.done = true; return; }
