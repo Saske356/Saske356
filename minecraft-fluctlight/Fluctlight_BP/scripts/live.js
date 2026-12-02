@@ -322,16 +322,34 @@ export function founderAt(l, name) {
   return s;
 }
 
+function nearestPlayerTo(l) {
+  let b = null, bd = 1e9;
+  for (const p of world.getAllPlayers()) { const d = Math.hypot(p.location.x - l.x, p.location.z - l.z); if (d < bd) { bd = d; b = p; } }
+  return b;
+}
 function renderTick(stepFrac) {
   for (const [sid, r] of RT.ents) {
     const s = M.souls.get(sid);
     if (!s || !r.e.isValid) continue;
     const to = toWorld(s.x, s.y, s.z);
     if (get(s.x, s.y, s.z) === T.WATER) to.y -= 0.55; // в воде — плывёт, по грудь в воде
+    if (s.pose === 2 && s.poseAt) { to.x = s.poseAt.x; to.y = s.poseAt.y; to.z = s.poseAt.z; } // лежит на настоящей кровати
     if (to.x !== r.to.x || to.y !== r.to.y || to.z !== r.to.z) { r.from = curPos(r); r.to = to; r.k = 0; }
     r.k = Math.min(1, r.k + stepFrac);
-    try { r.e.teleport(curPos(r), { rotation: { x: 0, y: YAW[s.dir] } }); } catch { }
-    const walking = r.k < 1;
+    // взгляд: плавный поворот к Вождю, пока s.lookAt (иначе — по направлению шага)
+    let yaw = YAW[s.dir];
+    if (s.lookAt && r.k >= 1) {
+      const p = nearestPlayerTo(r.e.location);
+      if (p) yaw = -Math.atan2(p.location.x - r.e.location.x, p.location.z - r.e.location.z) * 180 / Math.PI;
+    }
+    if (r.yaw === undefined) r.yaw = yaw;
+    const dyaw = ((yaw - r.yaw + 540) % 360) - 180;
+    r.yaw += Math.max(-20, Math.min(20, dyaw));
+    try { r.e.teleport(curPos(r), { rotation: { x: 0, y: r.yaw } }); } catch { }
+    const pose = s.pose || 0, act = s.act || 0;
+    if (pose !== r.pose) { r.pose = pose; try { r.e.setProperty("fl:pose", pose); } catch { } }
+    if (act !== r.act) { r.act = act; try { r.e.setProperty("fl:act", act); } catch { } }
+    const walking = r.k < 1 && !pose;
     if (walking !== r.walk) { r.walk = walking; try { r.e.setProperty("fl:walk", walking); } catch { } }
     const st = s.stage();
     if (st !== r.stage) { r.stage = st; try { r.e.triggerEvent(STAGE_EV[st]); } catch { } }

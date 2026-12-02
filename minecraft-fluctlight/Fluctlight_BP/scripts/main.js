@@ -7,7 +7,7 @@ import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { Z, set, fromReal, inside, T, YEAR } from "./grid.js";
 import { M, hooks, front, first } from "./soul.js";
 import * as Store from "./store.js";
-import { RT, tick, toGrid, releaseFrom, extractTo, upgradeLaws, SOUL, wanderers } from "./live.js";
+import { RT, tick, toGrid, toWorld, releaseFrom, extractTo, upgradeLaws, SOUL, wanderers } from "./live.js";
 import { SK, fertility, cyclePhase, GOD_ID, conceiveWithGod, chronicle } from "./soul.js";
 import { mainMenu, soulMenu, jumpReport } from "./ui.js";
 import { translate, sounds, wordsToSounds } from "./lang.js";
@@ -77,7 +77,7 @@ function wifeContext() {
   const { ctx } = wifeCtx(w);
   try { for (const t of e.getTags()) if (t.startsWith("flctx|")) e.removeTag(t); e.addTag(ctx); e.addTag("fl_wife"); } catch { }
 }
-const DO = { follow: SK.FOLLOW, come: SK.FOLLOW, eat: SK.EAT, sleep: SK.SLEEP, forage: SK.FORAGE, hunt: SK.HUNT, build: SK.BUILD, chop: SK.CHOP, mine: SK.MINE, craft: SK.CRAFT, farm: SK.FARM, explore: SK.EXPLORE, family: SK.SOCIAL, flee: SK.FLEE, fight: SK.FIGHT };
+const DO = { follow: SK.FOLLOW, eat: SK.EAT, sleep: SK.SLEEP, forage: SK.FORAGE, hunt: SK.HUNT, build: SK.BUILD, chop: SK.CHOP, mine: SK.MINE, craft: SK.CRAFT, farm: SK.FARM, explore: SK.EXPLORE, family: SK.SOCIAL, flee: SK.FLEE, fight: SK.FIGHT };
 // ---------------------------------------------------------------------
 //  Нежность: объятия, поцелуи, слова любви. С ИИ жена отвечает своими словами,
 //  без него — своими тёплыми фразами.
@@ -164,6 +164,61 @@ system.runInterval(() => {
   if (!w || !M.flags.netSeen || Math.random() > 0.3) return;
   if (wifeCtx(w).near <= 8) askWife("(Муж рядом и молчит. Скажи ему что-нибудь, если хочется, — о том, что чувствуешь или видишь. Если не хочется — say пустая строка.)");
 }, 2400);
+// ---------------------------------------------------------------------
+//  Действия жены: слова = дела. Контракт do: none follow stay come bed sleep kiss hug look sit stand eat forage hunt build chop mine craft farm explore family flee fight free
+// ---------------------------------------------------------------------
+const ACT_DO = new Set(["bed", "sit", "look", "come", "kiss", "hug"]);
+// ближайшая настоящая кровать (любого цвета) в 24 блоках от жены; в сетке души кровать — T.FIXED, поэтому смотрим настоящие блоки
+function findBed(w) {
+  const e = wifeEnt(w), d = world.getDimension("overworld");
+  const c = e?.isValid ? e.location : toWorld(w.x, w.y, w.z);
+  const cx = Math.floor(c.x), cy = Math.floor(c.y), cz = Math.floor(c.z);
+  let best = null, bd = 1e9;
+  for (let dx = -24; dx <= 24; dx++) for (let dz = -24; dz <= 24; dz++) {
+    const dd = dx * dx + dz * dz;
+    if (dd >= bd) continue;
+    for (let dy = -4; dy <= 5; dy++) {
+      let id;
+      try { id = d.getBlock({ x: cx + dx, y: cy + dy, z: cz + dz })?.typeId; } catch { }
+      if (id && id.endsWith("bed")) { best = { wx: cx + dx + 0.5, wy: cy + dy + 0.5625, wz: cz + dz + 0.5 }; bd = dd; break; }
+    }
+  }
+  return best;
+}
+function doAction(w, what) {
+  if (!what || what === "none") return;
+  w.noBed = false;
+  // позы и взгляд прежнего приказа не должны возвращаться
+  if (w.order?.act || w.order?.stay) w.order = null;
+  if (what === "stay") { w.task = { k: SK.SLEEP, t: 0, done: false, stay: true }; w.hold = 200; w.order = { k: SK.SLEEP, stay: true }; return; }
+  if (what === "stand") { w.order = null; w.hold = 0; w.task = { k: SK.SLEEP, t: 0, done: true }; return; }
+  if (what === "free") { w.order = null; w.hold = 0; if (w.task) w.task.done = true; return; }
+  if (ACT_DO.has(what)) {
+    const act = { type: what };
+    if (what === "bed") {
+      const b = findBed(w);
+      if (b) Object.assign(act, b); else { w.noBed = true; act.wx = null; system.runTimeout(() => { w.noBed = false; }, 40); }
+    }
+    w.hold = 0;
+    w.task = { k: SK.SLEEP, t: 0, done: false, ordered: true, act };
+    // поза, взгляд и постель держатся, пока не скажешь «встань»/другой приказ
+    if (what === "bed" || what === "sit" || what === "look") w.order = { k: SK.SLEEP, stay: true, act: { ...act } };
+    return;
+  }
+  if (DO[what] !== undefined) {
+    w.task = { k: DO[what], t: 0, done: false, ordered: true };
+    // «за мной», «спать», «к детям» — держится, пока не отменишь; остальное — одно дело
+    if ([SK.FOLLOW, SK.SLEEP, SK.SOCIAL].includes(DO[what])) w.order = { k: DO[what] }; // разовое дело приказ не отменяет
+    w.hold = 0;
+  }
+}
+// Объятие/поцелуй: сердечки, чуть теплеет в душе
+hooks.onAct = (s, type) => {
+  const e = RT.ents.get(s.id)?.e;
+  s.mood = Math.min(1, s.mood + 0.05); s.rAcc += 0.5;
+  if (type === "kiss" || type === "hug") bump(s, GOD_ID, { l: 2, f: 1 });
+  try { if (e) for (let i = 0; i < 8; i++) world.getDimension("overworld").spawnParticle("minecraft:heart_particle", { x: e.location.x + (Math.random() - 0.5) * 0.8, y: e.location.y + 1.6 + Math.random() * 0.6, z: e.location.z + (Math.random() - 0.5) * 0.8 }); } catch { }
+};
 function wifeAct(msg) {
   const w = wifeSoul();
   if (!w) return;
@@ -177,18 +232,7 @@ function wifeAct(msg) {
     w.remember(`Я сказала Вождю: «${text.slice(0, 80)}»`);
     world.sendMessage(`§d<${w.name}>§f ${text}`);
   }
-  if (d.do === "stay") { w.task = { k: SK.SLEEP, t: 0, done: false, stay: true }; w.hold = 200; w.order = { k: SK.SLEEP, stay: true }; }
-  else if (d.do === "look") {
-    const p = world.getAllPlayers()[0];
-    if (p) { const g = toGrid(p.location), dx = g.x - w.x, dz = g.z - w.z; w.dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 1 : 3) : (dz > 0 ? 2 : 0); w.hold = 60; w.task = { k: SK.SLEEP, t: 0, done: false, stay: true }; }
-  }
-  else if (d.do === "free") { w.order = null; w.hold = 0; if (w.task) w.task.done = true; }
-  else if (d.do && DO[d.do] !== undefined) {
-    w.task = { k: DO[d.do], t: 0, done: false, ordered: true };
-    // «за мной», «спать», «к детям» — держится, пока не отменишь; остальное — одно дело
-    if ([SK.FOLLOW, SK.SLEEP, SK.SOCIAL].includes(DO[d.do])) w.order = { k: DO[d.do] }; // разовое дело приказ не отменяет
-    w.hold = 0;
-  }
+  doAction(w, d.do);
   if (d.remember) w.remember(String(d.remember).slice(0, 80));
   if (d.feel && typeof d.feel === "object") bump(w, GOD_ID, { f: +d.feel.f || 0, t: +d.feel.t || 0, l: +d.feel.l || 0, r: +d.feel.r || 0 });
 }
