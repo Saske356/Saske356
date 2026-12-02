@@ -18,7 +18,24 @@ export const M = {
 };
 export const hooks = { onCommand: null, onChronicle: null, onUtter: null, onHitGod: null, onHeirBorn: null };
 
+// глагол после имени женщины — в женском роде («Гезн провела ночь», а не «провёл»)
+const FEM = { "нашёл": "нашла", "пришёл": "пришла", "прочёл": "прочла", "ушёл": "ушла", "произнёс": "произнесла", "принёс": "принесла" };
+function femVerb(v) {
+  if (FEM[v]) return FEM[v];
+  if (/лся$/.test(v)) return v.replace(/лся$/, "лась");
+  if (/ёл$/.test(v)) return v.replace(/ёл$/, "ела");
+  if (/л$/.test(v)) return v + "а";
+  return v;
+}
+export function genderize(text) {
+  for (const s of M.souls.values()) {
+    if (s.sex() !== 1 || !text.includes(s.name + " ")) continue;
+    text = text.replace(new RegExp(`(${s.name} (?:впервые |случайно |сама |сам )?)([а-яё]+)`, "g"), (m, pre, v) => pre.replace("сам ", "сама ") + femVerb(v));
+  }
+  return text;
+}
 export function chronicle(text, loud = false) {
+  text = genderize(text);
   M.chronicle.push({ y: Math.floor(M.year), t: text });
   if (M.chronicle.length > 150) M.chronicle.splice(0, M.chronicle.length - 150);
   if (hooks.onChronicle) hooks.onChronicle(text, loud);
@@ -1001,13 +1018,15 @@ function think(s, r, night) {
   if (Math.random() > 0.15) return;
   const opts = [];
   if (s.pain > 1.5) opts.push([s.pain, s.lastAttacker ? `Больно! За что?..` : "Больно..."]);
-  if (s.hunger > 0.6) opts.push([s.hunger * 3, pick(["Я голоден.", "Где найти еду?", "Живот сводит от голода."])]);
+  if (s.hunger > 0.6) opts.push([s.hunger * 3, pick([s.sex() === 1 ? "Я голодна." : "Я голоден.", "Где найти еду?", "Живот сводит от голода."])]);
   if (night && !lit(s.x, s.y, s.z) && s.ge.fear > 0.5) opts.push([s.ge.fear * 2, pick(["Темно... страшно.", "Что-то движется во тьме.", "Хочу, чтобы скорее рассвело."])]);
-  if (s.fatigue > 0.7) opts.push([s.fatigue * 2, "Как же я устал."]);
+  if (s.fatigue > 0.7) opts.push([s.fatigue * 2, s.sex() === 1 ? "Как же я устала." : "Как же я устал."]);
   if (s.lastHit && s.ge.agr > 0.6 && s.ge.emp < 0.3) opts.push([1.5, pick(["Мне понравилось бить.", "Слабые должны бояться меня.", "Чувствую силу."])]);
-  if (s.ge.soc > 0.6 && r < 0) opts.push([1, "Мне одиноко."]);
+  const godNear = Z.gods.some((g) => Math.abs(g.x - s.x) + Math.abs(g.z - s.z) <= 8);
+  if (s.ge.soc > 0.6 && r < 0 && !(godNear && (s.wife || s.royal))) opts.push([1, "Мне одиноко."]);
+  if (s.wife && godNear && Math.random() < 0.5) opts.push([1.2, pick(["Ты рядом — и хорошо.", "Люблю, когда ты дома.", "Посмотри на меня, милый."])]);
   if (s.ge.cur > 0.7) opts.push([0.8, pick(["Что там, за краем мира?", "Почему солнце уходит?", "Интересно, из чего сделан камень?", "Почему мы умираем?"])]);
-  if (s.mood > 0.05) opts.push([0.7, pick(["Сегодня хороший день.", "Жить — хорошо.", "Я счастлив."])]);
+  if (s.mood > 0.05) opts.push([0.7, pick(["Сегодня хороший день.", "Жить — хорошо.", s.sex() === 1 ? "Я счастлива." : "Я счастлив."])]);
   if (s.mood < -0.1) opts.push([0.7, pick(["Зачем всё это?..", "Плохо мне.", "Мир жесток."])]);
   if (s.heardAge <= 1 && s.heard >= 0) opts.push([0.6, `Кто-то сказал «${M.syl[s.heard]}»...`]);
   if (!opts.length) return;

@@ -82,7 +82,9 @@ const DO = { follow: SK.FOLLOW, come: SK.FOLLOW, eat: SK.EAT, sleep: SK.SLEEP, f
 //  Нежность: объятия, поцелуи, слова любви. С ИИ жена отвечает своими словами,
 //  без него — своими тёплыми фразами.
 // ---------------------------------------------------------------------
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
+let lastLine = "", lastWifeSay = -9999;
+// не повторять ту же фразу подряд
+const pick = (a) => { const b = a.length > 1 ? a.filter((x) => x !== lastLine) : a; return b[Math.floor(Math.random() * b.length)]; };
 const LOVE = {
   hug: ["Обними меня крепче, любимый...", "Так тепло с тобой.", "Не отпускай меня, родной.", "Я так соскучилась по тебе."],
   kiss: ["Милый...", "Ещё раз, любимый.", "Ты сегодня такой нежный.", "Ох... я покраснела."],
@@ -99,6 +101,7 @@ function affection(p, s, act) {
   if (!s.wife) bump(s, GOD_ID, { l: act === "love" ? 5 : 3, f: 1 });
   const line = s.wife ? pick(LOVE[act]) : pick(rel(s, GOD_ID).l >= 50 ? LOVE[act] : ["Ой... это неожиданно.", "Ты чего?..", "Я не знаю, что сказать..."]);
   s.th = line;
+  if (s.wife) { lastLine = line; lastWifeSay = system.currentTick; }
   world.sendMessage(`${s.wife ? "§d" : "§e"}<${s.name}>§f ${line}`);
 }
 // Ночью жена спит рядом с Вождём — дети бывают сами собой, без кнопок (раз за ночь)
@@ -124,7 +127,7 @@ system.runInterval(() => {
 // Без ИИ жена говорит сама — тёплыми фразами о том, что чувствует
 system.runInterval(() => {
   const w = wifeSoul();
-  if (!w || M.flags.netSeen || Math.random() > 0.35) return;
+  if (!w || M.flags.netSeen || Math.random() > 0.35 || system.currentTick - lastWifeSay < 1200) return; // не встревать, пока разговариваете
   const p = world.getAllPlayers()[0];
   if (!p) return;
   const g = toGrid(p.location);
@@ -167,13 +170,18 @@ function wifeAct(msg) {
   let d;
   try { d = JSON.parse(msg); } catch { d = { say: msg }; }
   if (d.src === "net") M.flags.netSeen = true;
-  if (d.say) {
+  if (d.say && !(d.src !== "net" && String(d.say) === lastLine && system.currentTick - lastWifeSay < 200)) {
     const text = String(d.say).slice(0, 300);
+    lastLine = text; lastWifeSay = system.currentTick;
     w.th = text.slice(0, 60);
     w.remember(`Я сказала Вождю: «${text.slice(0, 80)}»`);
     world.sendMessage(`§d<${w.name}>§f ${text}`);
   }
   if (d.do === "stay") { w.task = { k: SK.SLEEP, t: 0, done: false, stay: true }; w.hold = 200; w.order = { k: SK.SLEEP, stay: true }; }
+  else if (d.do === "look") {
+    const p = world.getAllPlayers()[0];
+    if (p) { const g = toGrid(p.location), dx = g.x - w.x, dz = g.z - w.z; w.dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 1 : 3) : (dz > 0 ? 2 : 0); w.hold = 60; w.task = { k: SK.SLEEP, t: 0, done: false, stay: true }; }
+  }
   else if (d.do === "free") { w.order = null; w.hold = 0; if (w.task) w.task.done = true; }
   else if (d.do && DO[d.do] !== undefined) {
     w.task = { k: DO[d.do], t: 0, done: false, ordered: true };
