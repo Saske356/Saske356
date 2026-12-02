@@ -22,6 +22,7 @@ from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, Con
                           Defaults, MessageHandler, filters)
 
 import config
+import privacy
 import slots
 from db import DB, dt_from
 
@@ -32,6 +33,7 @@ log = logging.getLogger("booking-bot")
 biz = config.load_business()
 db = DB(config.DB_PATH)
 esc = html.escape
+CONSENT_VER = privacy.consent_version(biz)
 
 WD = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа",
@@ -239,6 +241,45 @@ async def screen_confirm(update, context):
     await show(update, text, kb(rows))
 
 
+async def next_step(update, context):
+    """После выбора времени: согласие → телефон → подтверждение. Пропускает то, что уже есть."""
+    uid = update.effective_user.id
+    if not db.has_consent(uid, CONSENT_VER):
+        return await screen_consent(update, context)
+    if not db.has_phone(uid):
+        return await ask_phone(update, context)
+    await screen_confirm(update, context)
+
+
+async def screen_consent(update, context):
+    rows = [[("✅ Даю согласие", "agree")], [("Не согласен", "disagree")]]
+    await show(update, privacy.consent_text(biz), kb(rows))
+
+
+async def screen_privacy(update, context):
+    rows = [[("🗑 Удалить мои данные", "forget")], [("« В меню", "home")]]
+    await show(update, privacy.policy_text(biz), kb(rows))
+
+
+async def screen_forget(update, context):
+    await show(update, "<b>Удалить ваши данные?</b>\n\nМы сотрём имя, телефон и связь с вашим Telegram. "
+                       "Будущие записи отменятся, мастер получит уведомление. "
+                       "Записаться снова можно будет в любой момент.",
+               kb([[("Да, удалить", "fy"), ("Нет", "home")]]))
+
+
+async def do_forget(update, context):
+    uid = update.effective_user.id
+    cancelled = db.forget(uid)
+    context.user_data.clear()
+    for b in cancelled:
+        await notify_owner(context, uid, "❌ <b>Клиент отозвал согласие, запись отменена</b>\n\n" +
+                           booking_line(b, True))
+    await show(update, "Готово: ваши данные удалены"
+                       + (f", отменено записей: {len(cancelled)}." if cancelled else ".")
+               , kb([[("« В меню", "home")]]))
+
+
 async def ask_phone(update, context):
     context.user_data["await_phone"] = True
     if update.callback_query:
@@ -259,6 +300,10 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     user = update.effective_user
     if not context.user_data.get("await_phone"):
         return await msg.reply_text(welcome_text(), reply_markup=menu_markup(user.id))
+    if not db.has_consent(user.id, CONSENT_VER):  # без согласия телефон не сохраняем
+        context.user_data["await_phone"] = False
+        await msg.reply_text("Сначала нужно согласие на обработку данных.", reply_markup=ReplyKeyboardRemove())
+        return await screen_consent(update, context)
     raw = msg.contact.phone_number if msg.contact else (msg.text or "")
     phone = normalize_phone(raw if raw.startswith("+") or not msg.contact else "+" + raw)
     if not phone:
@@ -268,7 +313,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     context.user_data["await_phone"] = False
     await msg.reply_text("Номер сохранён 👍", reply_markup=ReplyKeyboardRemove())
     if context.user_data.get("b", {}).get("t"):
-        await screen_confirm(update, context)
+        await next_step(update, context)
     else:
         await msg.reply_text(welcome_text(), reply_markup=menu_markup(user.id))
 
@@ -323,7 +368,8 @@ async def screen_info(update, context):
         days.append(f"{WD[i]}: {biz.hours.get(key) or 'выходной'}")
     text = (f"<b>{esc(biz.name)}</b>\n\n📍 {esc(biz.address)}\n📞 {esc(biz.phone)}\n\n"
             "<b>Часы работы</b>\n" + "\n".join(days))
-    await show(update, text, kb([[("📅 Записаться", "book")], [("« В меню", "home")]]))
+    await show(update, text, kb([[("📅 Записаться", "book")], [("🔒 Ваши данные", "privacy")],
+                                 [("« В меню", "home")]]))
 
 
 async def cancel_booking(update, context, booking_id: int, by_owner: bool) -> bool:
@@ -426,9 +472,12 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return await screen_services(update, context)
 
     if cmd == "ok":
-        if not db.client(uid) or "t" not in b or "m" not in b:
+        if "t" not in b or "m" not in b:
             await q.answer()
             return await screen_services(update, context)
+        if not (db.has_consent(uid, CONSENT_VER) and db.has_phone(uid)):
+            await q.answer()
+            return await next_step(update, context)
         return await do_book(update, context)
     if cmd == "cy":
         if await cancel_booking(update, context, int(arg), by_owner=False):
@@ -480,11 +529,26 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if "d" not in b:
             return await screen_days(update, context)
         b["t"] = arg
-        if db.client(uid):
-            await screen_confirm(update, context)
+        await next_step(update, context)
+    elif cmd == "agree":
+        db.save_consent(uid, CONSENT_VER)
+        if (context.user_data.get("b") or {}).get("t"):
+            await next_step(update, context)
         else:
-            await ask_phone(update, context)
+            await screen_home(update, context)
+    elif cmd == "disagree":
+        await show(update, "Без согласия бот не может записать вас онлайн. "
+                           f"Можно записаться по телефону: {esc(biz.phone)}",
+                   kb([[("Передумал, даю согласие", "agree")], [("« В меню", "home")]]))
+    elif cmd == "privacy":
+        await screen_privacy(update, context)
+    elif cmd == "forget":
+        await screen_forget(update, context)
+    elif cmd == "fy":
+        await do_forget(update, context)
     elif cmd == "phone":
+        if not db.has_consent(uid, CONSENT_VER):
+            return await screen_consent(update, context)
         await ask_phone(update, context)
     elif cmd == "my":
         await screen_my(update, context)
@@ -527,9 +591,16 @@ async def reminders_job(context: ContextTypes.DEFAULT_TYPE) -> None:
         db.mark_reminded(b["id"], col)
 
 
+async def cleanup_job(context: ContextTypes.DEFAULT_TYPE) -> None:
+    n = db.cleanup(biz.data_retention_days)
+    if n:
+        log.info("удалены данные %s клиентов по сроку хранения", n)
+
+
 async def post_init(app: Application) -> None:
     commands = [BotCommand("start", "Главное меню"), BotCommand("book", "Записаться"),
-                BotCommand("my", "Мои записи")]
+                BotCommand("my", "Мои записи"), BotCommand("privacy", "Ваши данные"),
+                BotCommand("forget", "Удалить мои данные")]
     try:
         await app.bot.set_my_commands(commands)
     except TelegramError as e:
@@ -544,6 +615,14 @@ async def cmd_my(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await screen_my(update, context)
 
 
+async def cmd_privacy(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await screen_privacy(update, context)
+
+
+async def cmd_forget(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await screen_forget(update, context)
+
+
 def build_app() -> Application:
     app = (Application.builder().token(config.BOT_TOKEN)
            .defaults(Defaults(parse_mode=ParseMode.HTML)).post_init(post_init).build())
@@ -551,9 +630,12 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("book", cmd_book))
     app.add_handler(CommandHandler("my", cmd_my))
     app.add_handler(CommandHandler("admin", cmd_admin))
+    app.add_handler(CommandHandler("privacy", cmd_privacy))
+    app.add_handler(CommandHandler("forget", cmd_forget))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler((filters.TEXT & ~filters.COMMAND) | filters.CONTACT, on_message))
     app.job_queue.run_repeating(reminders_job, interval=60, first=5)
+    app.job_queue.run_repeating(cleanup_job, interval=86400, first=60)
     return app
 
 

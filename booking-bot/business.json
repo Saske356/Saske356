@@ -16,15 +16,64 @@
     "sat": "11:00-20:00",
     "sun": "11:00-18:00"
   },
-  "days_off": ["2026-12-31", "2027-01-01"],
+  "days_off": [
+    "2026-12-31",
+    "2027-01-01"
+  ],
   "services": [
-    {"id": "cut", "name": "Мужская стрижка", "price": 1200, "minutes": 60},
-    {"id": "beard", "name": "Оформление бороды", "price": 800, "minutes": 30},
-    {"id": "combo", "name": "Стрижка + борода", "price": 1800, "minutes": 90},
-    {"id": "kid", "name": "Детская стрижка", "price": 900, "minutes": 45}
+    {
+      "id": "cut",
+      "name": "Мужская стрижка",
+      "price": 1200,
+      "minutes": 60
+    },
+    {
+      "id": "beard",
+      "name": "Оформление бороды",
+      "price": 800,
+      "minutes": 30
+    },
+    {
+      "id": "combo",
+      "name": "Стрижка + борода",
+      "price": 1800,
+      "minutes": 90
+    },
+    {
+      "id": "kid",
+      "name": "Детская стрижка",
+      "price": 900,
+      "minutes": 45
+    }
   ],
   "masters": [
-    {"id": "artur", "name": "Артур", "services": ["cut", "beard", "combo"]},
-    {"id": "timur", "name": "Тимур", "services": ["cut", "beard", "combo", "kid"]}
-  ]
+    {
+      "id": "artur",
+      "name": "Артур",
+      "services": [
+        "cut",
+        "beard",
+        "combo"
+      ]
+    },
+    {
+      "id": "timur",
+      "name": "Тимур",
+      "services": [
+        "cut",
+        "beard",
+        "combo",
+        "kid"
+      ]
+    }
+  ],
+  "operator": {
+    "name": "ИП Демо Демо Демович",
+    "inn": "000000000000",
+    "address": "Казань, ул. Баумана, 1",
+    "email": "privacy@example.ru"
+  },
+  "processor": "",
+  "privacy_url": "",
+  "data_retention_days": 365
 }

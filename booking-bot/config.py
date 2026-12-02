@@ -65,6 +65,11 @@ class Business:
     days_off: list[str] = field(default_factory=list)  # "2026-12-31"
     services: list[Service] = field(default_factory=list)
     masters: list[Master] = field(default_factory=list)
+    # Персональные данные (152-ФЗ). Оператор — сам салон: он решает, зачем собирать телефоны.
+    operator: dict = field(default_factory=dict)   # name, inn, address, email
+    processor: str = ""            # кто обслуживает бота по поручению оператора (ты), можно пусто
+    privacy_url: str = ""          # ссылка на политику конфиденциальности салона
+    data_retention_days: int = 365  # через сколько дней после последнего визита данные стираются
 
     @property
     def tz(self) -> ZoneInfo:
@@ -105,3 +110,6 @@ def _check(biz: Business) -> None:
         if day not in WEEKDAYS:
             raise ValueError(f"business.json: неизвестный день «{day}», нужно mon..sun")
     biz.tz  # упадёт, если часовой пояс написан с ошибкой
+    if not biz.operator.get("name"):
+        raise ValueError("business.json: заполни operator.name — кто оператор персональных данных "
+                         "(ИП или ООО салона). Без этого согласие на обработку данных неполное.")

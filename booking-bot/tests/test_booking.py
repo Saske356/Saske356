@@ -141,11 +141,17 @@ class BookingFlow(unittest.TestCase):
         client.press(master)
         day = client.press_first("d:")
         time_ = client.press_first("t:")
-        if "Остался номер" in client.screen()[0]:
-            client.say(contact=phone)
+        self.gates(client, phone)
         self.assertIn("Проверьте запись", client.screen()[0])
         client.press("ok")
         return day, time_
+
+    def gates(self, client, phone):
+        """Проходит согласие и телефон, если бот их спросит."""
+        if "Согласие на обработку" in client.screen()[0]:
+            client.press("agree")
+        if "Остался номер" in client.screen()[0]:
+            client.say(contact=phone)
 
     def test_full_booking_notifies_owner(self):
         ivan = Client(100, self.sent)
@@ -175,6 +181,7 @@ class BookingFlow(unittest.TestCase):
         ivan.press("m:artur")
         ivan.press_first("d:")
         ivan.press_first("t:")
+        ivan.press("agree")
         ivan.say("привет")
         self.assertIn("Не похоже на номер", ivan.screen()[0])
         ivan.say("8 (900) 123-45-67")
@@ -190,9 +197,9 @@ class BookingFlow(unittest.TestCase):
         t = ivan.press_first("t:")
         petr.press(day)
         petr.press(t)  # Пётр открыл то же время, пока Иван думал
-        ivan.say(contact="+79001234567")
+        self.gates(ivan, "+79001234567")
         ivan.press("ok")
-        petr.say(contact="+79007654321")
+        self.gates(petr, "+79007654321")
         petr.press("ok")
         self.assertIn("только что заняли", petr.alerts[-1])
         self.assertEqual(len(bot.db.upcoming_for(200)), 0)
@@ -207,7 +214,7 @@ class BookingFlow(unittest.TestCase):
         petr.press("m:any")
         petr.press(day)
         petr.press(t)  # у Артура занято, но Тимур свободен
-        petr.say(contact="+79007654321")
+        self.gates(petr, "+79007654321")
         petr.press("ok")
         self.assertEqual(bot.db.upcoming_for(200)[0]["master_id"], "timur")
 
@@ -276,8 +283,58 @@ class BookingFlow(unittest.TestCase):
 
     def test_all_info_screens(self):
         ivan = Client(100, self.sent)
-        for data in ("prices", "info", "my", "home"):
+        for data in ("prices", "info", "my", "privacy", "home"):
             ivan.press(data)
+
+    def test_consent_comes_before_phone(self):
+        ivan = Client(100, self.sent)
+        ivan.press("book")
+        ivan.press("s:cut")
+        ivan.press("m:artur")
+        ivan.press_first("d:")
+        ivan.press_first("t:")
+        self.assertIn("Согласие на обработку", ivan.screen()[0])
+        self.assertIn("ИП Демо", ivan.screen()[0])
+        # без согласия номер не сохраняется, и записаться нельзя
+        ivan.user_data["await_phone"] = True
+        ivan.say(contact="+79001234567")
+        self.assertFalse(bot.db.has_phone(100))
+        ivan.press("ok")
+        self.assertEqual(bot.db.upcoming_for(100), [])
+        ivan.press("disagree")
+        self.assertIn("по телефону", ivan.screen()[0])
+        ivan.press("agree")
+        self.assertIn("Остался номер", ivan.screen()[0])
+        row = bot.db.client(100)
+        self.assertEqual(row["consent_ver"], bot.CONSENT_VER)
+        self.assertTrue(row["consent_ts"])
+
+    def test_new_consent_text_asks_again(self):
+        ivan = Client(100, self.sent)
+        self.book(ivan)
+        bot.db.con.execute("UPDATE clients SET consent_ver='old' WHERE user_id=100")
+        bot.db.con.commit()
+        ivan.press("book")
+        ivan.press("s:beard")
+        ivan.press("m:timur")
+        ivan.press_first("d:")
+        ivan.press_first("t:")
+        self.assertIn("Согласие на обработку", ivan.screen()[0])
+        ivan.press("agree")
+        self.assertIn("Проверьте запись", ivan.screen()[0])  # телефон уже есть
+
+    def test_forget_wipes_data_and_cancels(self):
+        ivan = Client(100, self.sent)
+        self.book(ivan)
+        bid = bot.db.upcoming_for(100)[0]["id"]
+        ivan.press("privacy")
+        ivan.press("forget")
+        ivan.press("fy")
+        self.assertIn("данные удалены", ivan.screen()[0])
+        self.assertIsNone(bot.db.client(100))
+        b = bot.db.get(bid)
+        self.assertEqual((b["status"], b["user_id"], b["name"], b["phone"]), ("cancelled", 0, None, None))
+        self.assertIn("отозвал согласие", self.sent.last(OWNER)[0])
 
 
 class SlotsAndDB(unittest.TestCase):
@@ -329,6 +386,36 @@ class SlotsAndDB(unittest.TestCase):
         self.assertEqual([(r["id"], c) for r, c in due], [(bid, "r2")])
         db.mark_reminded(bid, "r2")
         self.assertEqual(db.due_reminders(start.timestamp() - 600), [])
+
+    def test_cleanup_after_retention(self):
+        db = DB(os.path.join(TMP, "clean.db"))
+        d = date(2026, 12, 7)
+        old, new = self.at(d, 10), self.at(d, 12)
+        db.save_consent(1, "v", now=old.timestamp())
+        db.save_client(1, "Старый", "+71")
+        db.create(1, "Старый", "+71", "cut", "artur", old, old + timedelta(hours=1), now=old.timestamp() - 86400)
+        db.save_consent(2, "v", now=old.timestamp())
+        db.save_client(2, "Свежий", "+72")
+        later = new + timedelta(days=300)
+        db.create(2, "Свежий", "+72", "cut", "artur", later, later + timedelta(hours=1), now=old.timestamp())
+        removed = db.cleanup(365, now=(old + timedelta(days=400)).timestamp())
+        self.assertEqual(removed, 1)
+        self.assertIsNone(db.client(1))
+        self.assertIsNotNone(db.client(2))
+        names = [r["name"] for r in db.con.execute("SELECT name FROM bookings ORDER BY start_ts")]
+        self.assertEqual(names, [None, "Свежий"])
+
+    def test_old_database_gets_consent_columns(self):
+        import sqlite3
+        path = os.path.join(TMP, "legacy.db")
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE clients (user_id INTEGER PRIMARY KEY, name TEXT, phone TEXT)")
+        con.execute("INSERT INTO clients VALUES (5, 'Аня', '+75')")
+        con.commit()
+        con.close()
+        db = DB(path)
+        self.assertFalse(db.has_consent(5, "v"))
+        self.assertTrue(db.has_phone(5))
 
     @unittest.skipIf(bot is None, "нет python-telegram-bot")
     def test_phones(self):
