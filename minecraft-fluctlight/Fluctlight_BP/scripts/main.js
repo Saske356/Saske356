@@ -5,7 +5,7 @@
 import { world, system, ItemStack } from "@minecraft/server";
 import { ActionFormData, ModalFormData } from "@minecraft/server-ui";
 import { Z, set, fromReal, inside, T, YEAR } from "./grid.js";
-import { M, hooks, front, first } from "./soul.js";
+import { M, hooks, front, first, eatGift } from "./soul.js";
 import * as Store from "./store.js";
 import { RT, tick, toGrid, toWorld, releaseFrom, extractTo, upgradeLaws, SOUL, wanderers } from "./live.js";
 import { SK, fertility, cyclePhase, GOD_ID, conceiveWithGod, chronicle } from "./soul.js";
@@ -260,10 +260,33 @@ function findBed(w) {
     for (let dy = -4; dy <= 5; dy++) {
       let id;
       try { id = d.getBlock({ x: cx + dx, y: cy + dy, z: cz + dz })?.typeId; } catch { }
-      if (id && id.endsWith("bed")) { best = { wx: cx + dx + 0.5, wy: cy + dy + 0.5625, wz: cz + dz + 0.5 }; bd = dd; break; }
+      if (id && id.endsWith("bed")) { best = { wx: cx + dx + 0.5, wy: cy + dy + 0.5625, wz: cz + dz + 0.5, by: cy + dy }; bd = dd; break; }
     }
   }
+  if (best) { try { bedLayout(d, best); } catch { } }
   return best;
+}
+// Раскладка кровати: клетка изголовья (head_piece_bit) и направление к ногам. Модель лежит ногами в точке-центре (pivot корня),
+// голова в 2 блока позади → pivot = центр клетки изголовья + 1.5 блока в сторону ног; голова упирается в край подушки.
+function bedLayout(d, b) {
+  const bx = Math.floor(b.wx), bz = Math.floor(b.wz);
+  const isBed = (x, z) => { try { return !!d.getBlock({ x, y: b.by, z })?.typeId?.endsWith("bed"); } catch { return false; } };
+  const headBit = (x, z) => { try { return d.getBlock({ x, y: b.by, z }).permutation.getState("head_piece_bit") === true; } catch { return null; } };
+  const N = [[0, 1], [-1, 0], [0, -1], [1, 0]]; // direction: 0 юг(+z), 1 запад, 2 север, 3 восток
+  let hx = bx, hz = bz, fx = null, fz = null;
+  const mine = headBit(bx, bz);
+  const nb = N.find(([dx, dz]) => isBed(bx + dx, bz + dz) && headBit(bx + dx, bz + dz) === !mine);
+  if (nb && mine !== null) {
+    const [ox, oz] = nb;
+    if (mine) { fx = ox; fz = oz; } // это изголовье, сосед — ножной конец
+    else { hx = bx + ox; hz = bz + oz; fx = -ox; fz = -oz; }
+  } else {
+    let dir = 0; try { dir = d.getBlock({ x: bx, y: b.by, z: bz }).permutation.getState("direction") | 0; } catch { }
+    const v = N[dir & 3]; fx = -v[0]; fz = -v[1]; // голова смотрит по direction, ноги — обратно
+  }
+  b.hx = hx + 0.5; b.hz = hz + 0.5; b.fx = fx; b.fz = fz;
+  b.yaw = Math.atan2(-fx, fz) * 180 / Math.PI; // yaw, при котором «вперёд» модели (−z геометрии) смотрит на ноги
+  b.px = b.hx + 1.5 * fx; b.pz = b.hz + 1.5 * fz;
 }
 function doAction(w, what) {
   if (!what || what === "none") return;
@@ -471,8 +494,9 @@ async function talkMenu(p, s) {
       reply = g.say;
       const n = it.typeId.replace("minecraft:", "");
       if (g.cat === "food" || g.cat === "sweet") {
-        const inv2 = /bread/.test(n) ? "bread" : /apple/.test(n) ? "apple" : /berries/.test(n) ? "berries" : /beef|porkchop|chicken|mutton|rabbit|cod|salmon/.test(n) ? "cooked_meat" : null;
-        if (inv2 && s.hunger <= 0.5) s.give(inv2, 1); else s.hunger = Math.max(0, s.hunger - (g.cat === "sweet" ? 0.1 : 0.2));
+        const inv2 = /bread/.test(n) ? "bread" : /apple/.test(n) ? "apple" : /berries/.test(n) ? "berries" : /^(beef|porkchop|chicken|mutton|rabbit|cod|salmon)$/.test(n) ? "meat" : /beef|porkchop|chicken|mutton|rabbit|cod|salmon/.test(n) ? "cooked_meat" : null;
+        // голодная (>0.25) съедает подарок сразу, сытая — прячет в запас
+        if (inv2 && s.hunger > 0.25) eatGift(s, inv2); else if (inv2) s.give(inv2, 1); else s.hunger = Math.max(0, s.hunger - (g.cat === "sweet" ? 0.1 : 0.2));
       }
       if (s.wife) s.remember(`Вождь подарил мне: ${gname}.`);
       // подарок другой женщине на виду: повод для слухов
