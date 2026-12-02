@@ -342,6 +342,23 @@ function pickFresh(S, arr) {
   S.rec.push(s); if (S.rec.length > 30) S.rec.shift();
   return s;
 }
+// Банки для отношений: обида, измена, ревность
+const RB = {
+  rcold: ["Не хочу сейчас. Я ещё не отошла.", "Не сейчас, {v}. Мне нужно время.", "Нет. Мне ещё обидно.", "Я пока не готова."],
+  betray: ["Не прикасайся ко мне. Ты был с {otherI}.", "После {otherG}? Нет.", "Иди к ней, к {otherD}, раз тебе там лучше.", "Я не могу... Как только закрою глаза — вижу тебя с {otherI}."],
+  coldK: ["Не хочу говорить. Ты сам знаешь, о чём.", "Мне нечего тебе сказать после {otherG}.", "Оставь меня. Мне больно.", "Не сейчас. Не с тобой."],
+  loveCold: ["Слова... Я слышала их и раньше.", "Мне приятно, но сердце ещё болит.", "Не надо сейчас красивых слов."],
+  loveColdK: ["«Люблю»? А с {otherI} ты то же самое говорил?", "Слова дёшевы, когда есть {other}.", "Поздно говорить красивые слова."],
+  intK: ["Не после того, как ты был с {otherI}.", "Даже не думай об этом сейчас.", "Нет. Мне противно думать о близости, когда ты был с ней."],
+  sorryColdK: ["Ты просишь прощения... но я вижу перед глазами {other}. Мне нужно время.", "Слова не вернут того, что было. Но я слышу тебя.", "Не сегодня. Покажи делом, что ты раскаиваешься."],
+  sorryPartK: ["Я слышу тебя... Но это больно. Дай мне время.", "Ты правда сожалеешь? Тогда больше не обижай меня так.", "Мне хочется поверить тебе. Не обмани опять."],
+  sorryOkK: ["Я прощаю тебя... Но если это повторится — не знаю, смогу ли.", "Иди сюда. Ты сам это испортил — сам и исправляй, каждый день.", "Хорошо. Я устала злиться. Но я помню."],
+  sorryRep: ["Ты уже просил прощения. И опять... Теперь мне сложнее верить.", "Сколько раз я должна прощать?", "Слова... У тебя их много, а доверия — всё меньше."],
+  sorryCold: ["Хорошо... Я не готова ещё, но слышу тебя.", "Ладно. Дай мне время.", "Извинения приняты. Но осадок остался."],
+  sorryOk: ["Ладно, {v}. Я уже не сержусь.", "Мир. Мне самой тяжело было дуться.", "Хорошо. Иди сюда."],
+  suspicious: ["Где ты пропадал? С кем?", "Ты весь день где-то. Мне это не нравится.", "Почему ты на меня так смотришь, {v}? Что-то скрываешь?", "Я слышала, ты вчера долго с кем-то разговаривал..."],
+  none: ["Мне не за что на тебя сердиться.", "Что ты, {v}, всё хорошо."],
+};
 function mkCtx(w, S, ctx) {
   const g = w.ge || {};
   const mood = typeof w.mood === "number" ? w.mood : 0;
@@ -354,6 +371,14 @@ function mkCtx(w, S, ctx) {
     name: w.name || "Я",
     task: TASKV[ctx.task] || "",
   };
+  // отношение к мужу (из душ-отношений аддона): обида, любовь, знает ли об измене, ревнует ли
+  const rl = ctx.rel && typeof ctx.rel === "object" ? ctx.rel : null;
+  c.rl = rl;
+  c.cold = rl ? (rl.r >= 70 ? 3 : rl.r >= 45 ? 2 : rl.r >= 22 ? 1 : 0) : 0;
+  c.knows = ctx.knows ? String(ctx.knows) : null;
+  c.knowN = +ctx.affN || 0;
+  c.jealous = !!ctx.jealous && !c.knows;
+  if (rl) c.off = Math.max(c.off, [0, 0.5, 1.0, 2.0][c.cold]);
   c.v = c.att && chance(0.4) ? "любимый" : pick(["милый", "любимый", "родной", "дорогой"]);
   if (S.hn && chance(0.3)) c.v = S.hn;
   c.useV = chance(0.55);
@@ -364,6 +389,19 @@ function fill(s, c) {
   return s.replace(/, \{v\}/g, () => (c.useV ? ", " + c.v : "")).replace(/\{v\}/g, c.v).replace(/\{hn\}/g, c.hn).replace(/\{name\}/g, c.name).replace(/\{task\}/g, c.task);
 }
 const say = (c, ...banks) => fill(pickFresh(c.S, banks.flat()), c);
+// имена генерируются, падежи — по окончанию (женские имена: Лена, Киель, Каадая, Ингрид)
+function decl(n, k) {
+  if (!n) return "ней";
+  const last = n.slice(-1), two = n.slice(-2);
+  const f = { nom: n, gen: n, acc: n, dat: n, ins: n };
+  if (two === "ия") Object.assign(f, { gen: n.slice(0, -1) + "и", acc: n.slice(0, -1) + "ю", dat: n.slice(0, -1) + "и", ins: n.slice(0, -1) + "ей" });
+  else if (last === "а") Object.assign(f, { gen: n.slice(0, -1) + "ы", acc: n.slice(0, -1) + "у", dat: n.slice(0, -1) + "е", ins: n.slice(0, -1) + "ой" });
+  else if (last === "я") Object.assign(f, { gen: n.slice(0, -1) + "и", acc: n.slice(0, -1) + "ю", dat: n.slice(0, -1) + "е", ins: n.slice(0, -1) + "ей" });
+  else if (last === "ь") Object.assign(f, { gen: n.slice(0, -1) + "и", dat: n.slice(0, -1) + "и", ins: n + "ю" });
+  return f[k];
+}
+const withOther = (s, name) => s.replace(/\{other(I|G|A|D)?\}/g, (m, c) => decl(name, { I: "ins", G: "gen", A: "acc", D: "dat" }[c] || "nom"));
+const sayK = (c, ...banks) => withOther(say(c, ...banks), c.knows);
 // помечает в памяти, о чём шла речь, и вопрос, на который она ждёт ответа
 function setLast(c, k, reason) { c.S.pend = null; c.S.last = { k, reason: reason || "", n: c.S.n, ts: now() }; }
 function setPend(c, p) { c.S.pend = { p, n: c.S.n, ts: now() }; }
@@ -407,6 +445,12 @@ function actBank(c, a, together) {
 function refusal(c, a) {
   if (["flee", "stay", "free", "look", "stand"].includes(a)) return null;
   if ((a === "kiss" || a === "hug") && c.off > 0.4) return "off";
+  if (c.rl) {
+    const k = c.knows ? "betray" : "rcold";
+    if ((a === "kiss" || a === "hug") && c.rl.l < 12) return "rcold";
+    if ((a === "follow" || a === "come" || a === "bed" || a === "sleep" || a === "sit") && ((c.cold >= 3 && chance(0.6)) || (c.cold === 2 && chance(0.25)))) return k;
+    if ((HEAVY.includes(a) || a === "family" || a === "explore") && a !== "fight" && ((c.cold >= 3 && chance(0.35)) || (c.cold === 2 && chance(0.12)))) return k;
+  }
   if (HEAVY.includes(a)) {
     if (c.off > 0.8) return "off";
     if (c.exhausted) return "tired";
@@ -420,8 +464,8 @@ function refusal(c, a) {
   return null;
 }
 function refuse(c, why) {
-  const bank = { tired: B.tired, hungry: B.hungryRef, hurt: B.hurtRef, preg: B.pregRef, night: B.nightRef, off: c.proud ? [B.offRef, B.offRefProud].flat() : B.offRef }[why];
-  const res = { say: say(c, bank), do: why === "hungry" ? "eat" : "none" };
+  const bank = { tired: B.tired, hungry: B.hungryRef, hurt: B.hurtRef, preg: B.pregRef, night: B.nightRef, off: c.knows ? RB.betray : c.rl ? RB.rcold : c.proud ? [B.offRef, B.offRefProud].flat() : B.offRef, rcold: RB.rcold, betray: RB.betray }[why];
+  const res = { say: sayK(c, bank), do: why === "hungry" ? "eat" : c.cold >= 3 && (why === "off" || why === "rcold" || why === "betray") ? "free" : "none" };
   setLast(c, "refuse", why);
   if (why === "tired" && chance(0.5)) { res.say += " Может, ляжем отдохнуть?"; setPend(c, "bedoffer"); }
   if (why === "off") res.mood = -0.02;
@@ -487,6 +531,7 @@ function core(w, raw, ctx) {
   if (S.gap > 180000 && !res.greeted && res.do === "none" && res.say.length < 80 && chance(0.2)) res.say = fill(pick(B.longGap), c) + res.say;
   else if (c.sad && chance(0.25) && res.do === "none" && /^[А-Я]/.test(res.say) && res.say.length < 70) res.say = pick(B.sigh) + res.say.charAt(0).toLowerCase() + res.say.slice(1);
   delete res.greeted;
+  if (c.jealous && !res.hurt && res.do === "none" && res.say.length < 90 && chance(0.28)) res.say += " " + sayK(c, RB.suspicious);
   return res;
 }
 
@@ -535,6 +580,24 @@ function decide(P, c) {
   if ((ih && ih.neg) || (im && im.neg)) { setLast(c, "comp"); return R(say(c, B.compNeg), "none", { love: true, mood: 0.04 }); }
 
   // прощение
+  if (X.sorry && c.rl) {
+    setLast(c, "sorry");
+    const r = c.rl.r, emp = (c.w.ge?.emp ?? 0.5);
+    const t0 = now(), spam = S.sorryTs && t0 - S.sorryTs < 20000; S.sorryTs = t0;
+    let k = (0.45 + emp) * (spam ? 0.25 : 1);
+    if (c.knows) k *= 1 / (1 + 0.6 * Math.max(0, c.knowN - 1));
+    if (c.knows) {
+      if (c.knowN >= 2 && r >= 45 && chance(0.5)) return R(sayK(c, RB.sorryRep), "none", { relD: { r: -3 * k, t: 1 * k }, mood: 0.01 });
+      if (r >= 70) return R(sayK(c, RB.sorryColdK), "none", { relD: { r: -5 * k, t: 1 }, mood: 0.01 });
+      if (r >= 40) { S.off = Math.max(0, S.off - 0.5); return R(sayK(c, RB.sorryPartK), "none", { relD: { r: -11 * k, t: 2 * k }, heal: true, mood: 0.03 }); }
+      S.off = 0;
+      return R(sayK(c, RB.sorryOkK), "come", { relD: { r: -16 * k, t: 3 * k, l: 2 * k }, heal: true, mood: 0.08 });
+    }
+    if (r < 8 && c.off <= 0.3) return R(say(c, RB.none), "none", { mood: 0.02 });
+    if (r >= 60) { S.off = Math.max(0, S.off - 0.7); return R(say(c, RB.sorryCold), "none", { relD: { r: -7 * k, t: 1 }, heal: true, mood: 0.02 }); }
+    S.off = Math.max(0, S.off - 1.2);
+    return R(say(c, RB.sorryOk), "come", { relD: { r: -13 * k, t: 2 * k, l: 1 * k }, heal: true, mood: 0.08 });
+  }
   if (X.sorry) {
     setLast(c, "sorry");
     const o = c.off;
@@ -545,7 +608,12 @@ function decide(P, c) {
 
   // она ещё злится и на разговор не настроена
   const anyAct = ACTS.some((a) => X[a]);
-  if (c.off >= 1.5 && !anyAct && !X.love && !X.comp) { setLast(c, "cold"); return R(say(c, B.cold), "none"); }
+  if (c.off >= 1.5 && !anyAct && !X.love && !X.comp) { setLast(c, "cold"); return R(sayK(c, c.knows ? RB.coldK : B.cold), "none"); }
+  // сердитая: ласковые слова мужа не принимает сразу
+  if (c.rl && c.cold >= 2 && !anyAct && ((X.love && !X.love.neg) || X.comp || X.miss)) {
+    setLast(c, "cold");
+    return R(sayK(c, c.knows ? RB.loveColdK : RB.loveCold), "none", { mood: 0.01 });
+  }
 
   // ответ на её вопрос
   const yesOnly = X.yes && nW <= 4 && !ACTS.some((a) => X[a] && !(a === "come" || a === "follow" || a === "stay"));
@@ -571,6 +639,7 @@ function decide(P, c) {
     if (rq >= 0 && !(q >= 0 && q < rq && P.q)) return childAnswer(c, "req");
     if (q >= 0 || P.q) return childAnswer(c, "q");
   }
+  if (X.explicit && !X.explicit.neg && c.knows && c.cold >= 1) { setLast(c, "explicit"); return R(sayK(c, RB.intK), "none", { hurt: false }); }
   if (X.explicit && !X.explicit.neg) return explicitReply(c);
 
   // состояния «о ней»
@@ -816,5 +885,28 @@ export function wifeReply(w, raw, ctx = {}) {
   }
   S.fin.push(res.say); if (S.fin.length > 6) S.fin.shift();
   S.lastSay = res.say;
+  // как это отзывается в её чувствах к мужу (применяет main.js, если передан ctx.rel)
+  if (ctx.rel && !res.relD) {
+    if (res.hurt) res.relD = S.last && S.last.k === "insult" ? { r: 12, t: -4, l: -3, f: -3 } : { r: 6, t: -2 };
+    else if (res.love) res.relD = { l: 1, f: 0.5, r: -0.5 };
+    else if (res.heal) res.relD = { r: -3 };
+  }
   return res;
+}
+
+// ---------- она узнала об измене: что говорит мужу ----------
+const CONF = {
+  eyes: ["Я всё видела. Тебя и {otherA}. Не лги мне.", "Я видела вас сама, {v}. Своими глазами. Как ты мог?", "Не оправдывайся. Я видела тебя с {otherI}."],
+  heard: ["Мне рассказали про тебя и {otherA}. Скажи, что это неправда... Скажи!", "До меня дошли слухи про тебя и {otherA}. Я не хотела верить. Это правда?", "{other}... Люди говорят, ты был с ней. Посмотри мне в глаза."],
+  face: ["Малыш у {otherG}... Он так похож на тебя. Это твой ребёнок, да?", "Я смотрела на малыша {otherG} и всё поняла. Ты и она... Как ты мог?"],
+  kiss: ["Я видела, как ты целовал {otherA}. И после этого говоришь, что любишь меня?", "Ты целовал её. {other}. Передо мной. Мне больно."],
+  again: ["Опять {other}. Ты обещал, помнишь? Опять!", "Снова! Я прощала тебя, а ты опять с {otherI}. Сколько можно?", "Как будто мало было раз... Опять ты с ней."],
+};
+export function wifeConfront(w, info) {
+  const how = String(info?.how || "");
+  const bank = (info?.n || 1) > 1 ? CONF.again : /лиц/.test(how) ? CONF.face : info?.kind === "kiss" ? CONF.kiss : /глаз/.test(how) ? CONF.eyes : CONF.heard;
+  return withOther(pick(bank), info?.name).replace(/\{v\}/g, pick(["милый", "родной"]));
+}
+export function wifeSnub(w, other) {
+  return pick(["Не смей приближаться к моему мужу, " + (other?.name || "") + ".", "Я знаю, что было между вами. Держись от нас подальше.", "Ты ещё смеешь мне в глаза смотреть?", "Он мой муж. Запомни это."]);
 }

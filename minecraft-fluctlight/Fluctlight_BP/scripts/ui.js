@@ -5,6 +5,7 @@ import { Z, W, D, T, CMD_DEFS, KINDS, inside, get, set, surfaceY, standable } fr
 import { hooks, M, ITEM_RU, DRIVE_RU, describe, habits, role, archive, conceiveWithGod, chronicle, GOD_ID, cyclePhase, fertility } from "./soul.js";
 import { dictionary, sounds, translate } from "./lang.js";
 import * as Store from "./store.js";
+import { status as relStatus, relLines, boostWife, coldLevel } from "./relations.js";
 import { RT, startInit, startJump, stopJump, toGrid, founderAt, extractTo, dimension, removeSoul, resetWorld } from "./live.js";
 
 const fl = Math.floor;
@@ -137,6 +138,7 @@ export async function soulMenu(p, s) {
     `Кто он: §e${role(s)}§r (${describe(s)})\n` +
     `Здоровье: ${bar(s.hp / 20)}  Сытость: ${bar(1 - s.hunger)}\nБодрость: ${bar(1 - s.fatigue)}  Мана: ${bar((s.mana || 0) / s.maxMana())}\nНастроение: ${s.mood >= 0 ? "§a" : "§c"}${s.mood.toFixed(2)}§r\n\n` +
     `§dМысль: «${s.th}»§r\n\n` +
+    `§lОтношение к Вождю:§r ${relStatus(s, GOD_ID)}\n${relLines(s, GOD_ID)}\n\n` +
     `§lПривычки (чему научился):§r ${habits(s)}\n` +
     `§lСделал:§r детей ${st.kids}, подарков ${st.gifts}, убийств ${st.kills}, зверей ${st.beasts}, теней ${st.shades}, построил ${st.placed}, изобретений ${knows}, книг ${s.books.length}` +
     (cmds.length ? `\n§dЗнает искусства: ${cmds.join(", ")}§r` : "") +
@@ -155,7 +157,7 @@ export async function soulMenu(p, s) {
     case "wed": {
       const prev = M.god.spouse != null ? M.souls.get(M.god.spouse) : null;
       if (prev && prev !== s) { prev.wife = false; if (prev.spouse === GOD_ID) prev.spouse = null; }
-      M.god.spouse = s.id; s.royal = true; s.wife = true; s.spouse = GOD_ID;
+      M.god.spouse = s.id; s.royal = true; s.wife = true; s.spouse = GOD_ID; boostWife(s);
       s.remember(`Бог выбрал меня. Я — ${s.sex() === 1 ? "жена" : "муж"} Вождя.`);
       s.th = "Бог выбрал меня...";
       archive(s);
@@ -167,6 +169,7 @@ export async function soulMenu(p, s) {
       const g = toGrid(p.location);
       if (Math.abs(g.x - s.x) + Math.abs(g.z - s.z) > 3) { p.sendMessage("§7Подойди к ней ближе."); return; }
       if (s.preg) { p.sendMessage(`§7${s.name} уже ждёт ребёнка.`); return; }
+      if (coldLevel(s) >= 1) { p.sendMessage(`§7${s.name} обижена и не хочет сейчас. Помирись с ней.`); return; }
       if (conceiveWithGod(s)) { chronicle(`${s.name}, жена Вождя, ждёт наследника.`, true); p.sendMessage(`§6${s.name} ждёт ребёнка.`); }
       else {
         const left = Math.max(5, Math.round(((0.4 - cyclePhase(s) + 1) % 1) * 100 / Math.max(1, Store.UI.speed || 1)));

@@ -8,6 +8,7 @@ import { Z, T, W, H, D, I, XYZ, inside, get, set, fromReal, TO_REAL, rebuildTop,
 import { M, Soul, hooks, chronicle, look, archive, headOf, bodyOf, randomGenes, GOD_ID, GOD_LOOK, shiftHomes } from "./soul.js";
 import { worldStep } from "./sim.js";
 import * as Store from "./store.js";
+import { boostWife } from "./relations.js";
 
 export const SOUL = "fl:fluctlight", BEAST = "fl:beast", SHADE = "fl:shade";
 export const RT = { init: null, jump: null, acc: 0, tick: 0, ents: new Map(), cres: new Map(), lastSave: 0 };
@@ -126,7 +127,7 @@ function spawnFounders(at, player) {
   M.people[GOD_ID] = { n: M.god.name + " (Вождь)", x: 0, p: [], b: 0, g: 0 };
   const w = Soul.create({ x, y, z, age: 19 + Math.random() * 2, genes: randomGenes(1) });
   w.ge.head = WIFE_LOOK; w.ge.body = WIFE_LOOK; w.hunger = 0.1;
-  w.royal = true; M.god.spouse = w.id; w.spouse = GOD_ID; w.wife = true;
+  w.royal = true; M.god.spouse = w.id; w.spouse = GOD_ID; w.wife = true; boostWife(w);
   w.remember("Я открыла глаза. Рядом — он. Мой муж, Вождь.");
   w.th = "Где мы?.. Ты рядом — значит, всё хорошо.";
   archive(w);

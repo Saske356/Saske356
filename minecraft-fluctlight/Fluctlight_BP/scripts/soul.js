@@ -16,7 +16,7 @@ export const M = {
   hist: [],     // летопись в числах: по годам
   trade: {},    // что люди отдают чужим и что получают взамен
 };
-export const hooks = { onCommand: null, onChronicle: null, onUtter: null, onHitGod: null, onHeirBorn: null, onWarn: null };
+export const hooks = { onCommand: null, onChronicle: null, onUtter: null, onHitGod: null, onHeirBorn: null, onWarn: null, onBastardBorn: null };
 
 // глагол после имени женщины — в женском роде («Гезн провела ночь», а не «провёл»)
 const FEM = { "нашёл": "нашла", "пришёл": "пришла", "прочёл": "прочла", "ушёл": "ушла", "произнёс": "произнесла", "принёс": "принесла" };
@@ -397,7 +397,7 @@ export function soulStep(s, souls, byId, lazy = false) {
   }
   if ((Z.step + s.id) % 240 === 0) { relDecay(s); if (s.annoyed) s.annoyed = Math.max(0, s.annoyed - 240); divorceCheck(s); }
   if (s.annoyed > 0) s.annoyed--;
-  if ((s.royal || M.god?.spouse === s.id) && Z.gods.some((q) => Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 4)) raw += 0.02 * g.att;
+  if ((s.royal || M.god?.spouse === s.id) && !(s.wife && relOf(s, GOD_ID).r >= 40) && Z.gods.some((q) => Math.abs(q.x - s.x) + Math.abs(q.z - s.z) <= 4)) raw += 0.02 * g.att;
   let emp = 0;
   for (const o of near) emp += o.lastR;
   const r = raw + (near.length ? g.emp * 0.35 * emp / near.length : 0);
@@ -463,7 +463,7 @@ function decide(s, sens, souls, byId, near, threat) {
   b[SK.SLEEP] = 3 * s.fatigue * s.fatigue * (0.5 + (g.rx?.rest ?? 1) / 3) + (night ? 1.2 * (0.3 + g.fear) : -1.5);
   b[SK.FIGHT] = tN ? 3 * s.agr() * s.cou() + (s.hp < 8 ? -2 : 0) : -4;
   b[SK.FLEE] = tN ? 2.5 * (0.3 + g.fear) * (1 - s.cou()) + (s.hp < 8 ? 2 : 0) + (s.preg ? 1.5 : 0) : -4;
-  b[SK.FOLLOW] = Z.gods.length ? 0.5 * g.soc + ((s.royal || M.god?.spouse === s.id) ? 1.2 * g.att : 0) + (s.heardFrom === -1 && s.heardAge < 30 ? 0.8 : 0) : -4;
+  b[SK.FOLLOW] = Z.gods.length ? 0.5 * g.soc + ((s.royal || M.god?.spouse === s.id) ? 1.2 * g.att * (s.wife ? Math.max(0, 1 - relOf(s, GOD_ID).r / 60) : 1) : 0) + (s.heardFrom === -1 && s.heardAge < 30 ? 0.8 : 0) : -4;
   b[SK.SOCIAL] = 0.4 * g.soc + (s.spouse != null && M.souls.has(s.spouse) ? 0.8 * g.lib + 0.4 * g.att : 0) + (near.length ? 0.2 : 0);
   b[SK.FARM] = child ? -2 : (s.inv.seeds || 0) > 0 || [...Z.crops.values()].some((v) => v >= 7) ? 0.5 + dil : -3;
   b[SK.LIGHT] = night && (s.inv.torch || 0) > 0 && !lit(s.x, s.y, s.z) ? 1 + g.fear : -4;
@@ -570,12 +570,12 @@ function runCommand(s, c, souls) {
     case "light": if (get(fx, fy, fz) === T.AIR) set(fx, fy, fz, T.TORCH); else if (get(fx, fy + 1, fz) === T.AIR) set(fx, fy + 1, fz, T.TORCH); break;
     case "heal": s.hp = Math.min(20, s.hp + 8); s.rAcc += 1; break;
     case "bloom": if (get(fx, fy, fz) === T.AIR && solid(get(fx, fy - 1, fz))) { set(fx, fy - 1, fz, T.GROUND); set(fx, fy, fz, T.BUSH); } break;
-    case "smite": { const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz) || whoAt(Z.mobs, fx, fy, fz); if (v && !v.wife) { if (v.real) { if (hooks.onHitMob) hooks.onHitMob(s, v, 8); } else if (v.hurt) v.hurt(8, s, "murder"); else v.hp -= 8; } break; }
+    case "smite": { const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz) || whoAt(Z.mobs, fx, fy, fz); if (v && !v.wife && !(s.wife && v.ge)) { if (v.real) { if (hooks.onHitMob) hooks.onHitMob(s, v, 8); } else if (v.hurt) v.hurt(8, s, "murder"); else v.hp -= 8; } break; }
     case "stone": if (get(fx, fy, fz) === T.AIR) set(fx, fy, fz, T.COBBLE); break;
     case "water": if (get(fx, fy, fz) === T.AIR && solid(get(fx, fy - 1, fz))) set(fx, fy, fz, T.WATER); break;
     case "fire": {
       const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz);
-      if (v && !v.wife) { if (v.hurt) v.hurt(5, s, "murder"); else v.hp -= 6; }
+      if (v && !v.wife && !(s.wife && v.ge)) { if (v.hurt) v.hurt(5, s, "murder"); else v.hp -= 6; }
       if (s.inv.meat) { const n = s.inv.meat; s.take("meat", n); s.give("cooked_meat", n); }
       break;
     }
@@ -786,6 +786,7 @@ function attack(s, fx, fy, fz, souls) {
   }
   const o = whoAt(souls, fx, fy, fz);
   if (o && o.wife && o !== s) { s.th = "Это жена Вождя. Тронуть её — навлечь гнев Бога."; return; } // жена Вождя неприкосновенна
+  if (o && o !== s && s.wife) { s.th = "Я не стану поднимать руку на человека."; return; } // жена Вождя не убивает
   if (o && o !== s) {
     o.hurt(dmg, s, "murder");
     bump(o, s.id, { t: -15, r: 20, f: -5 });
@@ -887,11 +888,13 @@ function conceive(mom, dad, dadInfo) {
   mom.preg = { due: Z.step + Math.round(YEAR * (M.flags.pregMonths ?? 9) / 12), start: Z.step, other: dadInfo.id, otherName: dadInfo.name, otherGen: dadInfo.gen, ge, twin };
   return true;
 }
-export function conceiveWithGod(s) {
+// heir=true — законная жена: ребёнок наследник. heir=false — любая другая женщина: ребёнок от Вождя, но не наследник
+export function conceiveWithGod(s, heir = true) {
   if (!M.god || s.preg || s.isChild() || s.sex() !== 1) return false;
   s.rAcc += 3 * s.ge.lib;
   if (!conceive(s, { ge: M.god.ge, age: 30, sex: () => 0, kids: [], hunger: 0, id: GOD_ID }, { id: GOD_ID, name: M.god.name, gen: 0 })) return false;
-  s.remember("Во мне растёт дитя Бога.");
+  if (!heir) s.preg.bastard = true;
+  s.remember(heir ? "Во мне растёт дитя Бога." : "Я жду ребёнка от Вождя.");
   return true;
 }
 function mate(s, fx, fy, fz, souls, byId) {
@@ -989,13 +992,14 @@ function bornOne(s, p, ge, byId) {
   {
     const other = byId.get(p.other) || { id: p.other, name: p.otherName, gen: p.otherGen, royal: p.other === GOD_ID };
     const c = Soul.create({ x: s.x, y: s.y, z: s.z, age: 0, genes: ge, parents: [s, other] });
+    if (p.bastard) { c.bastard = true; c.royal = !!s.royal && !s.wife; } // ребёнок Вождя от другой женщины — не наследник
     // измена: настоящий отец — не муж. Муж (если есть) считает ребёнка своим.
     if (s.spouse != null && s.spouse !== p.other) {
       const hus = byId.get(s.spouse);
       c.presumed = s.spouse;
       if (hus) { hus.kids.push(c.id); hus.kin.push(c.id); hus.remember(`У меня родился ребёнок — ${c.name}.`); c.kin.push(hus.id); }
       M.bastards = (M.bastards || 0) + 1;
-      first("bastard", `У ${s.name} родился ребёнок не от мужа. Муж об этом не знает.`);
+      if (!p.bastard) first("bastard", `У ${s.name} родился ребёнок не от мужа. Муж об этом не знает.`);
     }
     if (ge.sick) first("sickborn", `${c.name} родился с наследственной болезнью — её передали оба родителя.`);
     c.hunger = 0.2;
@@ -1008,7 +1012,8 @@ function bornOne(s, p, ge, byId) {
     s.remember(`У меня родился ребёнок — ${c.name}.`);
     s.rAcc += 2 * s.ge.att;
     if (M.births === 1) first("birth", `Родился первый ребёнок: ${c.name}, дитя ${s.name} и ${other.name}.`);
-    if (p.other === GOD_ID) { chronicle(`§6Родился наследник Вождя — ${c.name}, дитя ${s.name}.`, true); if (hooks.onHeirBorn) hooks.onHeirBorn(c); }
+    if (p.other === GOD_ID && !p.bastard) { chronicle(`§6Родился наследник Вождя — ${c.name}, дитя ${s.name}.`, true); if (hooks.onHeirBorn) hooks.onHeirBorn(c); }
+    else if (p.other === GOD_ID) { chronicle(`У ${s.name} родился ребёнок — ${c.name}. Поговаривают, он похож на Вождя.`, false); if (hooks.onBastardBorn) hooks.onBastardBorn(c, s); }
     archive(c);
     byId.set(c.id, c);
   }

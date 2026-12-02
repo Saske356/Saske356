@@ -11,10 +11,22 @@ const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 export function rel(s, id) {
   s.rel = s.rel || {};
+  if (s.wife && id === GOD_ID && !s.wifeRelInit) {
+    // основательница-жена: любит мужа с самого начала (старые сохранения с пустой записью — тоже)
+    s.wifeRelInit = true;
+    const o = s.rel[id];
+    if (!o || (o.l < 5 && o.f <= 8)) s.rel[id] = { f: 60, t: 60, l: 70, r: o ? o.r : 0 };
+  }
   return s.rel[id] || (s.rel[id] = { f: 5, t: 25, l: 0, r: 0 });
 }
+// Новая жена Вождя: к мужу тепло с первого дня
+export function boostWife(s) {
+  const r = rel(s, GOD_ID);
+  r.f = Math.max(r.f, 55); r.t = Math.max(r.t, 55); r.l = Math.max(r.l, 65); r.r = Math.min(r.r, 10);
+  s.wifeRelInit = true;
+}
 export function bump(s, id, d) {
-  if (!s || id == null || s.wife) return; // жена Вождя — вне всех этих отношений, раз и навсегда
+  if (!s || id == null) return; // жена Вождя — такой же человек: её чувства к нему меняются, как у всех
   const r = rel(s, id);
   for (const k of Object.keys(d)) r[k] = clamp((r[k] ?? 0) + d[k]);
   // помним не больше 40 человек: забываются самые безразличные
@@ -29,16 +41,27 @@ const w = (r) => r.f + r.l + r.r + Math.abs(r.t - 25);
 // со временем чувства остывают к спокойному состоянию
 export function decay(s) {
   if (!s.rel) return;
-  for (const r of Object.values(s.rel)) {
+  for (const [id, r] of Object.entries(s.rel)) {
     r.r = clamp(r.r - 0.6);
     r.f = clamp(r.f - 0.1);
     r.l = clamp(r.l - 0.08);
     r.t += (25 - r.t) * 0.01;
+    if (s.wife && +id === GOD_ID) {
+      // жена остывает быстрее, если её не замечают; обида проходит быстрее — но после повторных измен всё медленнее
+      const n = Math.max(1, s.affairN || 0);
+      r.r = clamp(r.r + 0.6 - (s.knowsAffair && !s.knowsAffair.forgiven ? 1.6 / n : 1.4));
+      if (!s.attended) { r.l = clamp(r.l - 0.25); r.f = clamp(r.f - 0.15); }
+      r.t += (60 - r.t) * 0.01;
+    }
   }
+  s.attended = false;
+  if (s.suspect) s.suspect = Math.max(0, s.suspect - 1.5);
+  // простила: обида улеглась, но память об измене остаётся
+  if (s.wife && s.knowsAffair && !s.knowsAffair.forgiven && rel(s, GOD_ID).r < 22) { s.knowsAffair.forgiven = true; s.suspect = Math.min(s.suspect || 0, 20); s.remember?.("Я простила его. Но я помню."); }
 }
 
 export function status(s, id) {
-  if (s.wife) return "жена Вождя";
+  if (s.wife && id === GOD_ID) return "жена Вождя — " + wifeStatus(s);
   const r = rel(s, id), married = s.spouse === id;
   if (married) {
     if (r.r > r.l + 25) return "на грани разрыва";
@@ -53,6 +76,29 @@ export function status(s, id) {
   if (r.f >= 70) return "лучшие друзья";
   if (r.f >= 35) return "друзья";
   return "знакомые";
+}
+
+export function wifeStatus(s) {
+  const r = rel(s, GOD_ID), k = s.knowsAffair;
+  if (k && !k.forgiven) return r.r >= 60 ? `знает об измене с ${k.name}, не прощает` : `знает об измене с ${k.name}`;
+  if (isJealous(s)) return "ревнует";
+  if (r.r >= 60) return "очень обижена";
+  if (r.r >= 35) return "обижена";
+  if (r.r >= 15) return "дуется";
+  if (k && k.forgiven) return "простила измену с " + k.name + ", но помнит";
+  if (r.l >= 60) return "любит";
+  if (r.l >= 30) return "тёплые чувства";
+  return "охладела";
+}
+export const isJealous = (s) => (s.suspect || 0) >= 35 || !!(s.knowsAffair && !s.knowsAffair.forgiven);
+// как она относится сейчас — от 0 (тепло) до 3 (ледяная)
+export function coldLevel(s) { const r = rel(s, GOD_ID).r; return r >= 70 ? 3 : r >= 45 ? 2 : r >= 22 ? 1 : 0; }
+
+// Полоски ■■■□□ с числами для меню
+export const bar5 = (v) => { const n = Math.max(0, Math.min(5, Math.round(v / 20))); return "■".repeat(n) + "□".repeat(5 - n); };
+export function relLines(s, id = GOD_ID) {
+  const r = rel(s, id);
+  return `Дружба ${bar5(r.f)} ${r.f.toFixed(0)}   Доверие ${bar5(r.t)} ${r.t.toFixed(0)}\nЛюбовь ${bar5(r.l)} ${r.l.toFixed(0)}   Обида ${bar5(r.r)} ${r.r.toFixed(0)}`;
 }
 
 // Тип личности — из генов (для Наблюдателя; сами люди этих слов не знают)
@@ -149,23 +195,14 @@ export function talk(s, opt, godId = GOD_ID) {
   let pool;
   if (opt.harsh) pool = after.r > 50 ? REPLY.angry : REPLY.hurt;
   else if (opt.id === "apologize") pool = after.r < 30 ? REPLY.forgive : REPLY.cool;
+  else if (s.wife && after.r >= 45 && opt.id !== "apologize") pool = REPLY.hurt.concat(REPLY.cool);
   else if (k < 0.5) pool = REPLY.cool;
   else if (opt.romantic && (g.fear ?? 0) > 0.55) pool = REPLY.shy;
   else pool = REPLY.warm;
   return pick(pool);
 }
 
-// Подарки: цветы, драгоценности, еда. У каждого свой любимый цветок (от рождения).
+// Цветы: у каждого свой любимый (от рождения). Сами подарки — в gifts.js
 export const FLOWERS = ["dandelion", "poppy", "cornflower", "red_tulip", "orange_tulip", "pink_tulip", "white_tulip", "oxeye_daisy", "azure_bluet", "allium", "blue_orchid", "lily_of_the_valley", "sunflower", "rose_bush", "peony", "lilac"];
 export const FLOWER_RU = { dandelion: "одуванчик", poppy: "мак", cornflower: "василёк", red_tulip: "красный тюльпан", orange_tulip: "оранжевый тюльпан", pink_tulip: "розовый тюльпан", white_tulip: "белый тюльпан", oxeye_daisy: "ромашку", azure_bluet: "хаустонию", allium: "лук-аллиум", blue_orchid: "синюю орхидею", lily_of_the_valley: "ландыш", sunflower: "подсолнух", rose_bush: "розы", peony: "пион", lilac: "сирень" };
 export function favFlower(s) { if (s.favF == null) s.favF = Math.floor(((s.id * 2654435761) >>> 0) % FLOWERS.length); return FLOWERS[s.favF]; }
-export function gift(s, typeId, godId = GOD_ID) {
-  const n = typeId.replace("minecraft:", "");
-  if (FLOWERS.includes(n)) {
-    const fav = favFlower(s) === n;
-    bump(s, godId, { l: fav ? 8 : 3, f: 3, r: -4 });
-    return fav ? `Это же мой любимый — ${FLOWER_RU[n]}! Как ты узнал?` : "Цветок... спасибо.";
-  }
-  if (/diamond|emerald|gold_ingot|amethyst/.test(n)) { bump(s, godId, { l: 4, f: 3, t: 2, r: -6 }); return "Как красиво блестит! Это мне?"; }
-  return null;
-}
