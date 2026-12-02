@@ -33,6 +33,24 @@
           "type": "bool",
           "default": false,
           "client_sync": true
+        },
+        "fl:pose": {
+          "type": "int",
+          "range": [
+            0,
+            2
+          ],
+          "default": 0,
+          "client_sync": true
+        },
+        "fl:act": {
+          "type": "int",
+          "range": [
+            0,
+            2
+          ],
+          "default": 0,
+          "client_sync": true
         }
       }
     },

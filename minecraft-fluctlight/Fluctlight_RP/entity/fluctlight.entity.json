@@ -22,13 +22,29 @@
       },
       "animations": {
         "walk": "animation.fl.walk",
-        "look_at_target": "animation.humanoid.look_at_target.default"
+        "look_at_target": "animation.humanoid.look_at_target.default",
+        "pose_sit": "animation.fl.pose_sit",
+        "pose_lie": "animation.fl.pose_lie",
+        "act_lean": "animation.fl.act_lean",
+        "act_hug": "animation.fl.act_hug"
       },
       "scripts": {
         "animate": [
           "look_at_target",
           {
             "walk": "query.property('fl:walk')"
+          },
+          {
+            "pose_sit": "query.property('fl:pose') == 1"
+          },
+          {
+            "pose_lie": "query.property('fl:pose') == 2"
+          },
+          {
+            "act_lean": "query.property('fl:act') == 1"
+          },
+          {
+            "act_hug": "query.property('fl:act') == 2"
           }
         ]
       },

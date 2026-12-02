@@ -294,6 +294,8 @@ function sense(s, souls) {
 //  Один шаг жизни
 // ---------------------------------------------------------------------
 export function soulStep(s, souls, byId, lazy = false) {
+  // позы и взгляд живут только пока идёт действие жены (task.act)
+  if ((s.pose || s.lookAt || s.act) && !(s.task && !s.task.done && s.task.act)) { s.pose = 0; s.poseAt = null; s.lookAt = false; s.act = 0; }
   s.age += 1 / YEAR;
   s.mana = Math.min(s.maxMana(), (s.mana || 0) + 0.01 + (s.ge.mag ?? 0.5) * 0.02);
   if (s.shield > 0) s.shield--;
@@ -425,6 +427,7 @@ function decide(s, sens, souls, byId, near, threat) {
   // приказ Вождя держится, пока он его не отменит (кроме опасности и сильного голода)
   if (s.order && !threat && s.hunger < 0.8 && !(s.order.k === SK.SLEEP && s.fatigue < 0.05 && !isNight())) {
     s.task = { k: s.order.k, t: 0, done: false, ordered: true, stay: s.order.stay };
+    if (s.order.act) s.task.act = { ...s.order.act }; // поза/взгляд/лежание на кровати держатся, пока не отменят
     if (s.order.stay) s.hold = 200;
     return;
   }
@@ -1222,6 +1225,65 @@ function recipeOk(s, r) {
   return Object.entries(r.in).every(([k, n]) => (s.inv[k] || 0) >= n);
 }
 
+// ---------------------------------------------------------------------
+//  Действия жены по просьбе (main.js wifeAct): лечь на кровать, сесть, обнять, поцеловать, смотреть на Вождя
+//  task.act = { type: "bed"|"sit"|"look"|"come"|"kiss"|"hug", ... }; координаты кровати — настоящие мировые
+// ---------------------------------------------------------------------
+const nearestGod = (s) => Z.gods.slice().sort((a, b) => md(s, a) - md(s, b))[0];
+function actTask(s, task, souls) {
+  const a = task.act, god = nearestGod(s);
+  const toward = (tx, tz, r = 1, R = 30) => {
+    if (!task.path || task.t % 4 === 0) task.path = findPath(s, adjTo(tx, tz, r), R, 2500);
+    if (!task.path) return null; // не добраться
+    if (!task.path.length) return true;
+    stepAlong(s, task);
+    return (task.blocked || 0) > 8 ? null : false;
+  };
+  switch (a.type) {
+    case "sit": s.pose = 1; s.poseAt = null; task.t = 1; return;
+    case "look": s.lookAt = !!god; if (god) face(s, god.x, god.z); task.t = 1; return;
+    case "come": {
+      if (!god || task.t > 150) { task.done = true; return; }
+      if (md(s, god) <= 1 || (md(s, god) <= 2 && task.t > 100)) { face(s, god.x, god.z); task.act = null; task.stay = true; s.hold = 200; s.order = { k: SK.SLEEP, stay: true }; return; }
+      if (toward(god.x, god.z) === null) { task.done = true; task.fail = true; }
+      return;
+    }
+    case "kiss": case "hug": {
+      if (!god || task.t > 200) { task.done = true; return; }
+      if (md(s, god) <= 1 && Math.abs(god.y - s.y) <= 1) {
+        face(s, god.x, god.z); s.lookAt = true;
+        if (a.at == null) { a.at = task.t; s.act = a.type === "kiss" ? 1 : 2; if (hooks.onAct) hooks.onAct(s, a.type); }
+        if (task.t - a.at > 7) s.act = 0; // наклон/объятие — несколько секунд
+        if (task.t - a.at > 24) task.done = true; // постоять рядом и вернуться к делам
+        return;
+      }
+      if (a.at != null) { s.act = 0; if (task.t - a.at > 24) task.done = true; }
+      if (toward(god.x, god.z) === null) { task.done = true; task.fail = true; }
+      return;
+    }
+    case "bed": {
+      if (a.wx != null && s.pose !== 2) {
+        const bx = Math.floor(a.wx) - Z.origin.x, bz = Math.floor(a.wz) - Z.origin.z;
+        if (!a.near && md(s, { x: bx, z: bz }) > 1) {
+          const r = toward(bx, bz);
+          if (r === null || task.t > 300) a.wx = null; // не добраться — ляжет, где стоит
+          if (!r) return;
+        }
+        a.near = true;
+        s.pose = 2; s.poseAt = { x: Math.floor(a.wx) + 0.5, y: a.wy, z: Math.floor(a.wz) + 0.5 };
+        face(s, bx, bz);
+        a.night = isNight();
+      } else if (a.wx == null && s.pose !== 2) { s.pose = 2; s.poseAt = null; a.night = isNight(); }
+      task.t = 1;
+      s.fatigue = Math.max(0, s.fatigue - 1 / 60);
+      if (s.hunger < 0.7) s.hp = Math.min(20, s.hp + 0.05);
+      if (a.night && !isNight() && s.fatigue < 0.05) { s.order = null; task.done = true; } // утром встаёт сама
+      return;
+    }
+  }
+  task.done = true;
+}
+
 function runSkill(s, task, souls, byId) {
   const [fx, fy, fz] = front(s);
   switch (task.k) {
@@ -1319,6 +1381,7 @@ function runSkill(s, task, souls, byId) {
       return;
     }
     case SK.SLEEP: {
+      if (task.act) { actTask(s, task, souls); return; }
       if (task.stay) { s.fatigue = Math.max(0, s.fatigue - 1 / 120); if (--s.hold <= 0) task.done = true; return; } // «стой здесь»
       if (s.home && !(s.x === s.home[0] && s.z === s.home[2])) { const [hx, hy, hz] = s.home; if (get(hx, hy, hz) !== T.AIR && get(hx, hy, hz) !== T.BED) s.home = null; else if (!goTo(s, task, (x, y, z) => x === hx && z === hz && Math.abs(y - hy) <= 1, 30)) return; }
       const q = shelterQ(s.x, s.y, s.z), good = q >= 0.7;
