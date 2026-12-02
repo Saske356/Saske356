@@ -339,9 +339,12 @@ function godSpeaks(p, text) {
   const near = Math.abs(g.x - w.x) + Math.abs(g.z - w.z);
   if (near > 40 && !text.toLowerCase().includes(w.name.toLowerCase())) { system.run(() => { try { p.onScreenDisplay.setActionBar(`§7${w.name} далеко и не слышит тебя`); } catch { } }); return; }
   const r = wifeReply(w, text, { night: Z.realNight, kids: w.kids.filter((k) => M.souls.has(k)).length, task: w.task ? ACT[w.task.k] : "" });
+  // одно ласковое обращение на фразу: «Иду, любимый. Хочу к тебе, любимый» → второе убираем
+  if (r.say) { const seen = new Set(); r.say = r.say.replace(/,? ?(любимый|родной|милый|дорогой|солнце моё)([.!?,]?)/gi, (m, word, p) => { const k = word.toLowerCase(); if (seen.has(k)) return p; seen.add(k); return m; }).replace(/\s+([.!?,])/g, "$1"); }
   if (r.hurt) w.mood = Math.max(0, w.mood - 0.15);
   if (r.love) { w.mood = Math.min(1, w.mood + 0.05); try { const e = RT.ents.get(w.id)?.e; if (e) e.dimension.spawnParticle("minecraft:heart_particle", { x: e.location.x, y: e.location.y + 2, z: e.location.z }); } catch { } }
   if (r.heal) w.mood = Math.min(1, w.mood + 0.1);
+  if (typeof r.mood === "number") w.mood = Math.max(-1, Math.min(1, w.mood + r.mood));
   if (r.child && !w.preg) { w.wantChild = Z.step; if (near <= 3 && conceiveWithGod(w)) { w.wantChild = 0; chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false); } }
   system.runTimeout(() => wifeAct(JSON.stringify({ say: r.say, do: r.do, remember: r.remember })), 20);
   askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`); // если пакет ИИ есть, он включится
