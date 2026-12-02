@@ -19,6 +19,7 @@ export const Z = {
   ready: false, cells: null, top: null, origin: null,
   crops: new Map(), bushes: new Map(), saplings: new Map(), torches: new Set(), texts: new Map(), fires: new Map(),
   houses: new Set(), // мировые координаты клеток домов, построенных по замыслу: их не ломают
+  look: new Map(), // как выглядит в настоящем мире то, что построили души: мировые координаты -> {k:'door'|'bed', half/head, f} (дверь из двух блоков, кровать из двух)
   placed: new Map(), // что построили души: мировые координаты -> тип (для оценки домов; переживает расширение карты)
   prot: new Set(), // постройки Вождя: «x,y,z» в мире — люди их не ломают
   dirty: new Set(), beasts: [], shades: [], gods: [], mobs: [], prey: [], nextCre: 1, step: 0, realNight: null,

@@ -4,7 +4,7 @@
 // =====================================================================
 import { world, system, BlockPermutation, ItemStack } from "@minecraft/server";
 import { BUILT } from "./grid.js";
-import { Z, T, W, H, D, I, XYZ, inside, get, set, fromReal, TO_REAL, rebuildTop, makeCommands, makeSyllables, surfaceY, standable, DAY, setSize, CMD_DEFS, NSYM, growTree, isLight } from "./grid.js";
+import { Z, T, W, H, D, I, XYZ, inside, get, set, solid, protKey, fromReal, TO_REAL, rebuildTop, makeCommands, makeSyllables, surfaceY, standable, DAY, setSize, CMD_DEFS, NSYM, growTree, isLight } from "./grid.js";
 import { M, Soul, hooks, chronicle, look, archive, headOf, bodyOf, randomGenes, GOD_ID, GOD_LOOK, shiftHomes } from "./soul.js";
 import { worldStep } from "./sim.js";
 import * as Store from "./store.js";
@@ -196,6 +196,37 @@ export function upgradeLaws() {
 // ---------------------------------------------------------------------
 //  Перенос изменений в настоящий мир
 // ---------------------------------------------------------------------
+// Дверь и кровать в настоящем мире — из двух блоков с состояниями (направление, верх/низ, голова/ноги)
+const BED_V = [[0, 1], [-1, 0], [0, -1], [1, 0]]; // направление кровати в Bedrock: 0 юг, 1 запад, 2 север, 3 восток (от ног к голове)
+function realAt(x, y, z) { try { return dim().getBlock({ x: Z.origin.x + x, y: Z.origin.y + y, z: Z.origin.z + z }); } catch { return null; } }
+function resolveAny(ids, states) { for (const id of ids) { try { return BlockPermutation.resolve(id, states); } catch { } } return null; }
+// true — записано (или нечего писать); false — чанк не загружен, повторим позже
+function writePair(i, t, lk, x, y, z) {
+  const cells = [], blocks = [];
+  if (t === T.DOOR) {
+    const y0 = lk.half === 0 ? y : y - 1;
+    cells.push([x, y0, z], [x, y0 + 1, z]);
+  } else {
+    const [vx, vz] = BED_V[lk.f & 3];
+    const fx = x - (lk.head ? vx : 0), fz = z - (lk.head ? vz : 0);
+    cells.push([fx, y, fz], [fx + vx, y, fz + vz]);
+  }
+  for (const c of cells) { const b = realAt(...c); if (!b) return false; blocks.push(b); }
+  if (t === T.DOOR) {
+    const st = (up) => ({ direction: lk.f & 3, door_hinge_bit: false, open_bit: false, upper_block_bit: up });
+    const lo = resolveAny(["minecraft:wooden_door"], st(false)), up = resolveAny(["minecraft:wooden_door"], st(true));
+    try { if (!lo || !up) throw 0; blocks[0].setPermutation(lo); blocks[1].setPermutation(up); }
+    catch { try { blocks[0].setType("minecraft:fence_gate"); blocks[1].setType("minecraft:air"); } catch { } }
+  } else {
+    const st = (head) => ({ direction: lk.f & 3, head_piece_bit: head, occupied_bit: false });
+    const ids = ["minecraft:bed", "minecraft:red_bed"];
+    const foot = resolveAny(ids, st(false)), head = resolveAny(ids, st(true));
+    try { if (!foot || !head) throw 0; blocks[0].setPermutation(foot); blocks[1].setPermutation(head); }
+    catch { try { blocks[0].setType("minecraft:hay_block"); blocks[1].setType("minecraft:air"); } catch { } }
+  }
+  for (const c of cells) Z.dirty.delete(I(...c));
+  return true;
+}
 function writeBack(limit) {
   if (!Z.dirty.size) return;
   const d = dim();
@@ -207,8 +238,13 @@ function writeBack(limit) {
     let b;
     try { b = d.getBlock(wl); } catch { }
     if (!b) continue; // чанк не загружен — перенесём позже
-    Z.dirty.delete(i);
     const t = Z.cells[i];
+    if ((t === T.DOOR || t === T.BED) && Z.look.has(protKey(x, y, z))) {
+      if (!writePair(i, t, Z.look.get(protKey(x, y, z)), x, y, z)) continue;
+      Z.dirty.delete(i);
+      continue;
+    }
+    Z.dirty.delete(i);
     if (t === T.FIXED) continue;
     if (fromReal(b.typeId) === t && t !== T.CROP && t !== T.BUSH) continue;
     try {

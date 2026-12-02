@@ -447,6 +447,7 @@ function decide(s, sens, souls, byId, near, threat) {
   const g = s.ge, night = isNight();
   const b = new Float32Array(NN.NM);
   const hasFood = sens[39] > 0, beast = Z.prey.some((x) => Math.abs(x.x - s.x) + Math.abs(x.z - s.z) < 16);
+  adoptHome(s);
   const home = s.home && M.souls.size ? s.home : null;
   const dil = g.dil ?? 0.5, child = s.isChild();
   const tN = threat ? 1 : 0;
@@ -456,10 +457,17 @@ function decide(s, sens, souls, byId, near, threat) {
   b[SK.HUNT] = child ? -3 : beast ? 1.5 * s.hunger * (0.3 + s.agr()) + 0.4 * s.agr() : -3;
   b[SK.CHOP] = child ? -1 : 0.6 * dil + ((s.inv.wood || 0) + (s.inv.planks || 0) < 8 ? 0.4 : -0.6);
   b[SK.MINE] = child ? -1 : 0.4 * dil + ((s.inv.stone || 0) < 8 ? 0.3 : -0.6);
+  // дом нужен, а материалов мало — сперва запасаться: дерево (и доски из него), камень
+  const wantsHouse = !child && !(s.withParents && s.spouse == null) && (!s.home || (s.homeQ ?? 0) < 0.8);
+  const mats = buildMaterials(s), matNeed = s.site ? 4 : 12;
+  if (wantsHouse && mats < matNeed) {
+    if (s.lackY == null) s.lackY = M.year;
+    b[SK.CHOP] += 1.3; b[SK.MINE] += 0.9;
+  } else s.lackY = null;
   b[SK.CRAFT] = canCraftAny(s) ? 0.8 + g.cur * 0.8 : -4;
   // строить тянет того, кому негде укрыться (или укрытие плохое)
   const homeQ = home ? (s.homeQ ?? 0) : 0;
-  b[SK.BUILD] = child ? -3 : (0.4 + dil) * (1 - homeQ) * 2 + (night ? 0.5 : 0) * g.fear + (buildMaterials(s) >= 8 ? 0.6 : 0);
+  b[SK.BUILD] = child ? -3 : (0.4 + dil) * (1 - homeQ) * 2 + (night ? 0.5 : 0) * g.fear + (mats >= 8 ? 0.6 : 0);
   b[SK.SLEEP] = 3 * s.fatigue * s.fatigue * (0.5 + (g.rx?.rest ?? 1) / 3) + (night ? 1.2 * (0.3 + g.fear) : -1.5);
   b[SK.FIGHT] = tN ? 3 * s.agr() * s.cou() + (s.hp < 8 ? -2 : 0) : -4;
   b[SK.FLEE] = tN ? 2.5 * (0.3 + g.fear) * (1 - s.cou()) + (s.hp < 8 ? 2 : 0) + (s.preg ? 1.5 : 0) : -4;
@@ -483,7 +491,7 @@ function decide(s, sens, souls, byId, near, threat) {
   if (!hasFood || s.hunger < 0.2) b[SK.EAT] = NO;
   if (!beast || child) b[SK.HUNT] = NO;
   if (!canCraftAny(s)) b[SK.CRAFT] = NO;
-  if (child || (home && (s.homeQ ?? 0) >= 0.8) || (s.buildFailY != null && M.year - s.buildFailY < 0.4)) b[SK.BUILD] = NO;
+  if (child || !wantsHouse || (s.buildFailY != null && M.year - s.buildFailY < 0.4) || mats < matNeed - (s.site ? 1 : 4)) b[SK.BUILD] = NO; // нечем строить — сперва добыть
   if (s.wife && night) b[SK.SLEEP] += 2.5 + 3 * s.fatigue; // жена ночью ложится спать
   if (s.fatigue < 0.3 && !night) b[SK.SLEEP] = NO;
   if (s.hunger > 0.85 && !hasFood && !child) for (const k of [SK.SLEEP, SK.EXPLORE, SK.BUILD, SK.CHOP, SK.MINE, SK.CRAFT, SK.FOLLOW, SK.SOCIAL, SK.LIGHT]) b[k] = NO; // на грани голодной смерти — только еда
@@ -677,6 +685,9 @@ function breakFront(s, fx, fy, fz) {
   };
   (drops[t] || (() => { }))();
   set(tx, ty, tz, T.AIR);
+  // дверь и кровать — из двух блоков: ломается вся вещь, предмет один
+  if (t === T.DOOR) for (const dy of [-1, 1]) if (get(tx, ty + dy, tz) === T.DOOR) set(tx, ty + dy, tz, T.AIR);
+  if (t === T.BED) for (const [dx, dz] of ADJ) if (get(tx + dx, ty, tz + dz) === T.BED) { set(tx + dx, ty, tz + dz, T.AIR); break; }
   s.stats.broken++;
   if (t === T.LOG) first("wood", `${s.name} добыл дерево.`);
   if (t === T.STONE || t === T.COBBLE) first("stone", `${s.name} отколол камень.`);
@@ -686,6 +697,9 @@ function placeFront(s, fx, fy, fz, souls) {
   const it = s.sel;
   if (!it || !s.inv[it]) return;
   const occupied = (x, y, z) => souls.some((o) => o.x === x && o.z === z && (o.y === y || o.y + 1 === y));
+  // грядку и саженец не сажают у стен дома, в дверном проёме и под крышей (физика: ростку нужен свет и место)
+  const nearBuilt = () => { for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 2; dy++) if (isBuilt(fx + dx, fy + dy, fz + dz)) return true; return false; };
+  if ((it === "seeds" || it === "sapling") && (nearBuilt() || !exposed(fx, fy, fz))) return;
   if (it === "seeds") {
     const b = get(fx, fy - 1, fz);
     if (get(fx, fy, fz) === T.AIR && (b === T.GROUND || b === T.FARMLAND)) {
@@ -709,6 +723,12 @@ function placeFront(s, fx, fy, fz, souls) {
   }
   const t = PLACE[it];
   if (t === undefined) return;
+  // физика: дверь вставляется только в проём в стене (по два блока вверх, с обеих сторон твёрдо), лежанка — только под крышей
+  if (t === T.DOOR) {
+    const gap = (yy) => (solid(get(fx + 1, yy, fz)) && solid(get(fx - 1, yy, fz))) || (solid(get(fx, yy, fz + 1)) && solid(get(fx, yy, fz - 1)));
+    if (!solid(get(fx, fy - 1, fz)) || !gap(fy) || !gap(fy + 1) || get(fx, fy, fz) !== T.AIR || get(fx, fy + 1, fz) !== T.AIR) return;
+  }
+  if (t === T.BED && !sheltered(fx, fy, fz)) return;
   let ty = null;
   if (get(fx, fy, fz) === T.AIR && !occupied(fx, fy, fz)) ty = fy;
   else if (get(fx, fy + 1, fz) === T.AIR && !occupied(fx, fy + 1, fz)) ty = fy + 1;
@@ -716,6 +736,11 @@ function placeFront(s, fx, fy, fz, souls) {
   if (t === T.TORCH && !solid(get(fx, ty - 1, fz))) return;
   if (BUILD_ITEMS.includes(it)) { if (!blockPlaceOk(fx, ty, fz)) return; Z.placed.set(protKey(fx, ty, fz), t); }
   s.take(it); set(fx, ty, fz, t);
+  if (t === T.DOOR) { // поставленная прямо в руках дверь — тоже из двух блоков, створкой вдоль стены
+    const f = solid(get(fx + 1, ty, fz)) || solid(get(fx - 1, ty, fz)) ? 1 : 0;
+    Z.look.set(protKey(fx, ty, fz), { k: "door", half: 0, f });
+    if (get(fx, ty + 1, fz) === T.AIR) { set(fx, ty + 1, fz, T.DOOR); Z.look.set(protKey(fx, ty + 1, fz), { k: "door", half: 1, f }); }
+  }
   s.stats.placed++;
   if (t === T.TORCH) first("torch", `${s.name} поставил факел — свет во тьме.`);
   else if (t === T.DOOR) first("door", `${s.name} поставил дверь.`);
@@ -1210,6 +1235,8 @@ const RAND = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
 const MAT_KNOWLEDGE = ["planks", "stone", "wood", "dirt", "sand"]; // от прочного к сырому; опыт тасует
 const MAT_QUALITY = { [T.PLANKS]: 1, [T.COBBLE]: 1, [T.GLASS]: 1, [T.DOOR]: 1, [T.LOG]: 0.5, [T.GROUND]: 0.4, [T.SAND]: 0.25 };
 const BUILD_ITEMS = ["planks", "stone", "dirt", "wood", "sand"];
+const GOOD_ITEMS = ["planks", "stone", "wood"]; // настоящие стройматериалы; земля и песок — только когда больше ничего нет
+const DOOR_DIR = [0, 2, 1, 3]; // сторона входа (0 восток, 1 запад, 2 юг, 3 север) -> направление двери в Bedrock (0 В, 1 Ю, 2 З, 3 С)
 const ITEM_CELL = { planks: T.PLANKS, stone: T.COBBLE, dirt: T.GROUND, wood: T.LOG, sand: T.SAND };
 const ROOF_STEPS = 2;
 export const isDesign = (d) => !!d && !Array.isArray(d) && typeof d.w === "number";
@@ -1244,18 +1271,25 @@ export function shelterQ(x, y, z) {
   for (const [dx, dz] of ADJ) for (let k = 1; k <= 3; k++) if (solidFor(get(x + dx * k, y, z + dz * k)) || solidFor(get(x + dx * k, y + 1, z + dz * k))) { walls++; break; }
   return 0.4 * roof + 0.15 * walls;
 }
-export function buildMaterials(s) { return BUILD_ITEMS.reduce((a, k) => a + (s.inv[k] || 0), 0); }
-function placeCell(s, x, y, z, t) {
+// земля и песок идут в стены, только если хороших материалов нет давно (лес и камень недоступны)
+export const dirtOk = (s) => s.lackY != null && M.year - s.lackY > 3;
+export function buildMaterials(s) { return (dirtOk(s) ? BUILD_ITEMS : GOOD_ITEMS).reduce((a, k) => a + (s.inv[k] || 0), 0); }
+function placeCell(s, x, y, z, t, look) {
   if (!inside(x, y, z) || get(x, y, z) !== T.AIR) return false;
   set(x, y, z, t); s.stats.placed++;
   Z.placed.set(protKey(x, y, z), t); Z.houses.add(protKey(x, y, z));
+  if (look) Z.look.set(protKey(x, y, z), look); else Z.look.delete(protKey(x, y, z));
   return true;
 }
 // Карта растёт и сдвигает начало координат — вызывается из live.finishExpand ровно один раз за расширение:
 // адреса домов сдвигаются, недостроенные планы отменяются
 export function shiftHomes(dx, dz) {
   for (const h of new Set([...M.souls.values()].map((q) => q.home).filter(Boolean))) { h[0] += dx; h[2] += dz; }
-  for (const q of M.souls.values()) if (q.task && q.task.plan) q.task.done = true;
+  for (const q of M.souls.values()) {
+    if (q.task && q.task.plan) q.task.done = true;
+    if (q.site) { q.site.x0 += dx; q.site.z0 += dz; }
+    if (q.house) { q.house.x0 += dx; q.house.z0 += dz; }
+  }
 }
 // блок, поставленный душой (а не природой)
 const isBuilt = (x, y, z) => { const k = protKey(x, y, z); return Z.houses.has(k) && Z.placed.get(k) === get(x, y, z); };
@@ -1280,8 +1314,8 @@ function designCells(d, x0, z0, cy) {
   for (let y = 0; y < h; y++) for (let i = 0; i < w; i++) for (let j = 0; j < dd; j++) {
     if (i > 0 && i < w - 1 && j > 0 && j < dd - 1) continue; // внутри пусто
     const isDoor = i === door[0] && j === door[1];
-    if (isDoor && y === 0) out.push({ x: x0 + i, y: cy, z: z0 + j, r: "d" });
-    else if (isDoor && y === 1) continue; // проём в два блока
+    if (isDoor && y === 0) out.push({ x: x0 + i, y: cy, z: z0 + j, r: "d", f: DOOR_DIR[d.door & 3] });
+    else if (isDoor && y === 1) out.push({ x: x0 + i, y: cy + 1, z: z0 + j, r: "e", f: DOOR_DIR[d.door & 3] }); // проём в два блока: дверь двустворчатая по высоте
     else if (y === 1 && wins.includes(i + "," + j)) out.push({ x: x0 + i, y: cy + 1, z: z0 + j, r: "n" });
     else out.push({ x: x0 + i, y: cy + y, z: z0 + j, r: "w" });
   }
@@ -1359,6 +1393,117 @@ function evalHouse(P) {
     0.08 * (placed ? supOk / placed : 0) + 0.08 * neat + 0.15 * (placed ? matQ / placed : 0) +
     0.05 * (d.win > 0 && d.roof ? 1 : 0) + 0.07 * (doorway ? 1 : 0) - 0.12 * Math.min(1, placed / 80);
   return headroom ? Math.max(0, q) : 0;
+}
+
+
+// ---------------------------------------------------------------------
+//  Семья и дом: один дом на семью; достройка начатого; обстановка
+// ---------------------------------------------------------------------
+export const BUILD_STATS = { started: 0, done: 0, dropped: 0, noPath: 0, adopted: 0, died: 0 }; // для проверки: сколько домов начато, достроено, брошено
+const cloneJ = (o) => (o ? JSON.parse(JSON.stringify(o)) : o);
+function houseGeom(h) {
+  const mw = Math.floor((h.w - 1) / 2), md_ = Math.floor((h.d - 1) / 2);
+  const door = [[h.w - 1, md_], [0, md_], [mw, h.d - 1], [mw, 0]][h.door & 3];
+  const out = ADJ4[h.door & 3];
+  return { c: [h.x0 + mw, h.cy, h.z0 + md_], door: [h.x0 + door[0], h.z0 + door[1]], di: door, out, mw, mdd: md_ };
+}
+const ADJ4 = [[1, 0], [-1, 0], [0, 1], [0, -1]]; // сторона входа: восток, запад, юг, север
+// участок ещё годен: свои блоки на месте, чужого и лишнего нет
+function siteValid(site) {
+  if (!site || !isDesign(site.d) || (site.y != null && M.year - site.y > 3)) return false;
+  const cells = designCells(site.d, site.x0, site.z0, site.cy);
+  let bad = 0;
+  for (const c of cells) {
+    const t = get(c.x, c.y, c.z);
+    if (t === T.AIR) continue;
+    const k = protKey(c.x, c.y, c.z);
+    if (!(Z.houses.has(k) && Z.placed.get(k) === t)) bad++;
+  }
+  for (const [x, z] of [[site.x0, site.z0], [site.x0 + site.d.w - 1, site.z0 + site.d.d - 1]]) if (!solid(get(x, site.cy - 1, z)) || get(x, site.cy - 1, z) === T.LEAVES) bad += 3;
+  return bad <= 2;
+}
+const spouseOf = (s) => (s.spouse != null ? M.souls.get(s.spouse) : null);
+// Один дом на семью: супруги делят дом, дети живут у родителей, пока не женятся
+function adoptHome(s) {
+  if (s.isChild()) return;
+  const sp = spouseOf(s);
+  if (sp) {
+    if (s.withParents) { s.withParents = false; s.home = null; s.homeQ = 0; s.house = null; } // женился — съезжает от родителей
+    if (sp.home && !sp.withParents && (!s.home || (s.sex() === 1 && s.home !== sp.home))) {
+      s.home = sp.home; s.homeQ = sp.homeQ ?? 0; s.house = cloneJ(sp.house); if (s.site) BUILD_STATS.adopted++; s.site = null;
+    }
+    return;
+  }
+  if (s.home && !s.withParents) return;
+  if (s.home && s.withParents) { // родительский дом исчез или сменился
+    const pa = [...(s.par || [])].map((id) => M.souls.get(id)).find((o) => o && o.home);
+    if (pa && pa.home !== s.home) { s.home = pa.home; s.homeQ = pa.homeQ ?? 0; s.house = cloneJ(pa.house); }
+    return;
+  }
+  const pa = [...(s.par || [])].map((id) => M.souls.get(id)).filter((o) => o && o.home).sort((a, b) => (b.homeQ ?? 0) - (a.homeQ ?? 0))[0];
+  if (pa) { s.home = pa.home; s.homeQ = pa.homeQ ?? 0; s.house = cloneJ(pa.house); s.withParents = true; s.site = null; }
+}
+const unplace = (x, y, z) => { set(x, y, z, T.AIR); const k = protKey(x, y, z); Z.placed.delete(k); Z.houses.delete(k); Z.look.delete(k); };
+// есть проход от порога до середины дома
+function walkable(h) {
+  const g = houseGeom(h), y = h.cy;
+  const pass = (x, z) => !solid(get(x, y, z)) && !solid(get(x, y + 1, z)) && get(x, y, z) !== T.WATER;
+  const sx = g.door[0] + g.out[0], sz = g.door[1] + g.out[1];
+  const seen = new Set([sx + "," + sz]), q = [[sx, sz]];
+  for (let n = 0; n < q.length; n++) {
+    const [x, z] = q[n];
+    if (x === g.c[0] && z === g.c[2]) return true;
+    for (const [dx, dz] of ADJ) { const k = (x + dx) + "," + (z + dz); if (!seen.has(k) && Math.abs(x + dx - g.c[0]) <= 8 && Math.abs(z + dz - g.c[2]) <= 8 && pass(x + dx, z + dz)) { seen.add(k); q.push([x + dx, z + dz]); } }
+  }
+  return !pass(sx, sz) ? true : false;
+}
+// обставить дом: дверь в проём, кровать, факел на ночь. Мебель не загораживает путь от двери к середине.
+function furnishHome(s) {
+  const h = s.house;
+  if (!h || !s.home || !(s.inv.door > 0 || s.inv.bed > 0 || (s.inv.torch > 0 && isNight()))) return;
+  const g = houseGeom(h), y = h.cy;
+  if (s.home[0] !== g.c[0] || s.home[2] !== g.c[2] || s.home[1] !== y) return;
+  const [dx0, dz0] = g.door;
+  if (s.inv.door > 0 && get(dx0, y, dz0) === T.AIR && get(dx0, y + 1, dz0) === T.AIR) {
+    const f = DOOR_DIR[h.door & 3];
+    if (placeCell(s, dx0, y, dz0, T.DOOR, { k: "door", half: 0, f })) { placeCell(s, dx0, y + 1, dz0, T.DOOR, { k: "door", half: 1, f }); s.take("door"); first("door", `${s.name} поставил дверь.`); }
+  }
+  const onLine = (i, j) => (h.door & 3) < 2 ? j === g.di[1] : i === g.di[0];
+  const free = (i, j) => {
+    if (i < 1 || j < 1 || i > h.w - 2 || j > h.d - 2) return false;
+    const x = h.x0 + i, z = h.z0 + j;
+    return !(x === g.c[0] && z === g.c[2]) && !onLine(i, j) && get(x, y, z) === T.AIR && get(x, y + 1, z) === T.AIR && solid(get(x, y - 1, z)) && !isProt(x, y, z);
+  };
+  let hasBed = false;
+  for (let i = 1; i < h.w - 1; i++) for (let j = 1; j < h.d - 1; j++) if (get(h.x0 + i, y, h.z0 + j) === T.BED) hasBed = true;
+  if (s.inv.bed > 0 && !hasBed) {
+    let best = null, bs = -1;
+    const V = [[0, 1], [-1, 0], [0, -1], [1, 0]]; // направление кровати в Bedrock: 0 юг, 1 запад, 2 север, 3 восток (от ног к голове)
+    for (let i = 1; i < h.w - 1; i++) for (let j = 1; j < h.d - 1; j++) for (let f = 0; f < 4; f++) {
+      const i2 = i + V[f][0], j2 = j + V[f][1];
+      if (!free(i, j) || !free(i2, j2)) continue;
+      const wall = (i2 + V[f][0] < 1 || i2 + V[f][0] > h.w - 2 || j2 + V[f][1] < 1 || j2 + V[f][1] > h.d - 2) ? 1 : 0; // изголовьем к стене
+      if (wall > bs) { bs = wall; best = [i, j, i2, j2, f]; }
+    }
+    if (best) {
+      const [i, j, i2, j2, f] = best, a = [h.x0 + i, h.z0 + j], b = [h.x0 + i2, h.z0 + j2];
+      placeCell(s, a[0], y, a[1], T.BED, { k: "bed", head: false, f }); placeCell(s, b[0], y, b[1], T.BED, { k: "bed", head: true, f });
+      if (walkable(h)) { s.take("bed"); first("bed_place", `${s.name} поставил кровать в доме.`); }
+      else { unplace(a[0], y, a[1]); unplace(b[0], y, b[1]); }
+    } else {
+      outer: for (let i = 1; i < h.w - 1; i++) for (let j = 1; j < h.d - 1; j++) if (free(i, j)) { // места на двухместную нет — хотя бы охапка сена
+        placeCell(s, h.x0 + i, y, h.z0 + j, T.BED);
+        if (walkable(h)) { s.take("bed"); first("bed_place", `${s.name} устроил лежанку в доме.`); } else unplace(h.x0 + i, y, h.z0 + j);
+        break outer;
+      }
+    }
+  }
+  if (s.inv.torch > 0 && isNight() && !nearType(g.c[0], y, g.c[2], T.TORCH, 4)) {
+    let spot = null;
+    for (let i = 1; i < h.w - 1 && !spot; i++) for (let j = 1; j < h.d - 1; j++) if (free(i, j)) { spot = [h.x0 + i, h.z0 + j]; break; }
+    if (!spot) { const px = -g.out[1], pz = g.out[0], x = dx0 + g.out[0] + px, z = dz0 + g.out[1] + pz; if (get(x, y, z) === T.AIR && solid(get(x, y - 1, z))) spot = [x, z]; } // дом тесный — факел снаружи у входа
+    if (spot) { set(spot[0], y, spot[1], T.TORCH); s.take("torch"); first("torch", `${s.name} поставил факел — свет во тьме.`); }
+  }
 }
 
 // изготовить именно этот рецепт
@@ -1523,52 +1668,78 @@ function runSkill(s, task, souls, byId) {
       return;
     }
     case SK.BUILD: {
-      // 1. замысел (свой лучший с вариацией или случайный) и ровное свободное место для него
+      // 1. замысел: достраиваем начатое (своё или супруга), иначе свой лучший с вариацией; ровное свободное место для него
       if (!task.plan) {
-        if (!s.design || !s.designPending) s.design = s.bestDesign && Math.random() < 0.9 ? mutateDesign(s.bestDesign) : randomDesign();
-        if (!isDesign(s.design)) s.design = randomDesign();
-        s.designPending = true;
-        const d = s.design;
-        const site = findSite(s, d);
-        if (!site) { s.buildFailY = M.year; s.designPending = false; task.done = true; task.fail = true; return; }
+        let site = s.site && siteValid(s.site) ? s.site : null;
+        if (!site && s.site) BUILD_STATS.dropped++;
+        if (!site) s.site = null;
+        const sp = spouseOf(s);
+        if (!site && sp && sp.site && siteValid(sp.site)) site = s.site = cloneJ(sp.site); // семья строит один дом на двоих
+        if (!site) {
+          if (!s.design || !s.designPending) s.design = s.bestDesign && Math.random() < 0.9 ? mutateDesign(s.bestDesign) : randomDesign();
+          if (!isDesign(s.design)) s.design = randomDesign();
+          s.designPending = true;
+          const found = findSite(s, s.design);
+          if (!found) { s.buildFailY = M.year; s.designPending = false; task.done = true; task.fail = true; return; }
+          site = s.site = { d: cloneDesign(s.design), x0: found.x0, z0: found.z0, cy: found.cy, y: M.year };
+          BUILD_STATS.started++;
+        }
+        const d = site.d;
+        s.design = cloneDesign(d); s.designPending = true;
         const hx = Math.floor((d.w - 1) / 2), hz = Math.floor((d.d - 1) / 2);
         const cells = designCells(d, site.x0, site.z0, site.cy);
         const dc = cells.find((c) => c.r === "d");
         task.plan = { d, cells, x0: site.x0, z0: site.z0, cy: site.cy, center: [site.x0 + hx, site.cy, site.z0 + hz], door: [dc.x, dc.z], skip: new Set() };
       }
       const P = task.plan, [cx, cy, cz] = P.center;
-      if (!(s.x === cx && s.z === cz && Math.abs(s.y - cy) <= 1)) { if (!goTo(s, task, (x, y, z) => x === cx && z === cz && Math.abs(y - cy) <= 1, 34)) { if (task.fail) { s.buildFailY = M.year; s.designPending = false; } return; } }
-      // 2. следующий блок снизу вверх; вход — дверью, окно — стеклом, если они есть, иначе остаётся проём
-      const cell = P.cells.find((c) => !P.skip.has(c) && get(c.x, c.y, c.z) === T.AIR && (c.r === "d" ? s.inv.door > 0 : c.r === "n" ? s.inv.glass > 0 : true));
+      if (!(s.x === cx && s.z === cz && Math.abs(s.y - cy) <= 1)) {
+        // далеко — идём к участку перегонами (поиск пути ограничен), вблизи — прямо к середине дома
+        const dist = Math.abs(s.x - cx) + Math.abs(s.z - cz), far = dist > 36;
+        const ok = goTo(s, task, far ? (x, y, z) => Math.abs(x - cx) + Math.abs(z - cz) <= dist - 18 : (x, y, z) => x === cx && z === cz && Math.abs(y - cy) <= 1, 40, 7000);
+        if (far && ok) task.path = null;
+        if (task.fail) { s.buildFailY = M.year; s.designPending = false; BUILD_STATS.noPath++; if (s.site && (s.site.fails = (s.site.fails || 0) + 1) >= 3) s.site = null; }
+        if (far || !ok) return;
+      }
+      // 2. следующий блок снизу вверх; дверь — если она есть (иначе проём, поставят позже), окно — стеклом, если оно есть, иначе стена
+      const cell = P.cells.find((c) => !P.skip.has(c) && get(c.x, c.y, c.z) === T.AIR && (c.r === "d" ? s.inv.door > 0 : c.r === "e" ? get(c.x, c.y - 1, c.z) === T.DOOR : true));
       if (!cell) {
         // построено — оценить опытом
         const q = evalHouse(P), sq = shelterQ(cx, cy, cz);
         if (!s.home || sq >= (s.homeQ ?? 0) || get(s.home[0], s.home[1], s.home[2]) !== T.AIR) {
-          s.home = [cx, cy, cz]; s.homeQ = sq;
-          if (s.spouse != null) { const sp = M.souls.get(s.spouse); if (sp && (!sp.home || (sp.homeQ ?? 0) < sq)) { sp.home = s.home; sp.homeQ = sq; } }
+          const house = { x0: P.x0, z0: P.z0, cy: P.cy, w: P.d.w, d: P.d.d, h: P.d.h, door: P.d.door & 3 };
+          s.home = [cx, cy, cz]; s.homeQ = sq; s.house = house; s.withParents = false;
+          const sp = spouseOf(s);
+          if (sp && (!sp.home || (sp.homeQ ?? 0) < sq)) { sp.home = s.home; sp.homeQ = sq; sp.house = cloneJ(house); sp.withParents = false; sp.site = null; }
         }
+        { const sp = spouseOf(s); if (sp && sp.site && sp.site.x0 === P.x0 && sp.site.z0 === P.z0) sp.site = null; } // дом на двоих достроен
+        s.site = null; s.lackY = null; BUILD_STATS.done++;
         s.designPending = false; s.lastHouseQ = q;
         if (q > (s.bestQ ?? -1)) { s.bestQ = q; s.bestDesign = cloneDesign(P.d); s.rAcc += 1 + 2 * q * (0.3 + s.ge.fear); s.remember(q >= 0.75 ? "Я построил настоящее укрытие." : "Мой дом стал чуть лучше."); }
         else s.rAcc -= 0.3;
         if (q >= 0.75) first("house", `${s.name} построил дом со стенами, входом и крышей — по своему замыслу.`);
         else if (s.stats.placed > 5) first("hut", `${s.name} впервые сложил что-то вроде жилища.`);
+        furnishHome(s);
         task.done = true; return;
       }
-      const wantT = cell.r === "d" ? T.DOOR : cell.r === "n" ? T.GLASS : null;
-      if (wantT) { const it = cell.r === "d" ? "door" : "glass"; if (placeCell(s, cell.x, cell.y, cell.z, wantT)) s.take(it); else P.skip.add(cell); return; }
-      const item = P.d.mat.find((k) => s.inv[k] && !(cell.r === "r" && k === "sand")) || BUILD_ITEMS.find((k) => s.inv[k] && !(cell.r === "r" && k === "sand"));
+      if (cell.r === "d") { if (placeCell(s, cell.x, cell.y, cell.z, T.DOOR, { k: "door", half: 0, f: cell.f })) s.take("door"); else P.skip.add(cell); return; }
+      if (cell.r === "e") { if (!placeCell(s, cell.x, cell.y, cell.z, T.DOOR, { k: "door", half: 1, f: cell.f })) P.skip.add(cell); return; }
+      if (cell.r === "n" && s.inv.glass > 0) { if (placeCell(s, cell.x, cell.y, cell.z, T.GLASS)) s.take("glass"); else P.skip.add(cell); return; }
+      const okItem = (k) => GOOD_ITEMS.includes(k) || dirtOk(s);
+      const item = P.d.mat.find((k) => s.inv[k] && okItem(k) && !(cell.r === "r" && k === "sand")) || BUILD_ITEMS.find((k) => s.inv[k] && okItem(k) && !(cell.r === "r" && k === "sand"));
       if (!item) {
-        // нечем строить — копать землю неподалёку от дома
-        for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0], [1, 1], [-1, -1], [1, -1], [-1, 1]]) for (const k of [3, 4]) {
-          const gx = cx + dx * (Math.max(P.d.w, P.d.d) + k - 1), gz = cz + dz * (Math.max(P.d.w, P.d.d) + k - 1), gy = cy - 1;
-          if (get(gx, gy, gz) === T.GROUND && get(gx, gy + 1, gz) === T.AIR && !isProt(gx, gy, gz) && get(gx, gy - 1, gz) !== T.AIR) { set(gx, gy, gz, T.AIR); s.give("dirt"); s.fatigue = Math.min(1, s.fatigue + 0.004); return; }
+        if (dirtOk(s)) {
+          // совсем нечем — копать землю неподалёку от дома
+          for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0], [1, 1], [-1, -1], [1, -1], [-1, 1]]) for (const k of [3, 4]) {
+            const gx = cx + dx * (Math.max(P.d.w, P.d.d) + k - 1), gz = cz + dz * (Math.max(P.d.w, P.d.d) + k - 1), gy = cy - 1;
+            if (get(gx, gy, gz) === T.GROUND && get(gx, gy + 1, gz) === T.AIR && !isProt(gx, gy, gz) && get(gx, gy - 1, gz) !== T.AIR) { set(gx, gy, gz, T.AIR); s.give("dirt"); s.fatigue = Math.min(1, s.fatigue + 0.004); return; }
+          }
         }
-        task.done = true; task.fail = true; s.designPending = false; s.buildFailY = M.year;
-        // что успели — оценим: недостроенное тоже опыт
+        // материалы кончились: стройка стоит (s.site хранит план), идём за деревом и камнем и вернёмся достраивать
+        task.done = true;
         if (P.cells.some((c) => solidFor(get(c.x, c.y, c.z)))) { const q = evalHouse(P); if (q > (s.bestQ ?? -1)) { s.bestQ = q; s.bestDesign = cloneDesign(P.d); } }
         return;
       }
-      if (placeCell(s, cell.x, cell.y, cell.z, ITEM_CELL[item])) s.take(item);
+      if (placeCell(s, cell.x, cell.y, cell.z, ITEM_CELL[item])) { s.take(item); if (GOOD_ITEMS.includes(item)) s.lackY = null; }
       else P.skip.add(cell);
       return;
     }
@@ -1580,6 +1751,7 @@ function runSkill(s, task, souls, byId) {
         if (get(hx, hy, hz) !== T.AIR && get(hx, hy, hz) !== T.BED) s.home = null;
         else if (!goTo(s, task, (x, y, z) => x === hx && z === hz && Math.abs(y - hy) <= 1, 30)) { if (!task.fail) return; task.done = false; } // до дома не дойти — спит где стоит
       }
+      if (s.home && s.x === s.home[0] && s.z === s.home[2] && task.t % 10 === 3) furnishHome(s);
       const q = shelterQ(s.x, s.y, s.z), good = q >= 0.7;
       s.fatigue = Math.max(0, s.fatigue - (1 / 90 + q / 60));
       if (s.home && s.x === s.home[0] && s.z === s.home[2]) s.homeQ = q;
