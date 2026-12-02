@@ -19,6 +19,7 @@ export const Z = {
   ready: false, cells: null, top: null, origin: null,
   crops: new Map(), bushes: new Map(), saplings: new Map(), torches: new Set(), texts: new Map(), fires: new Map(),
   houses: new Set(), // мировые координаты клеток домов, построенных по замыслу: их не ломают
+  look: new Map(), // как выглядит в настоящем мире то, что построили души: мировые координаты -> {k:'door'|'bed', half/head, f} (дверь из двух блоков, кровать из двух)
   placed: new Map(), // что построили души: мировые координаты -> тип (для оценки домов; переживает расширение карты)
   prot: new Set(), // постройки Вождя: «x,y,z» в мире — люди их не ломают
   dirty: new Set(), beasts: [], shades: [], gods: [], mobs: [], prey: [], nextCre: 1, step: 0, realNight: null,
@@ -116,7 +117,7 @@ export function fromReal(id) {
   if (/_door$/.test(n) && !n.includes("trapdoor")) return T.DOOR; // настоящие двери проходимы: душа открывает их (live.js)
   // заборы, стены, решётки и стёкла-панели — непроходимы и не перепрыгиваются (высота 1.5)
   if (/(_fence|^fence|_wall|^iron_bars|^chain|_pane$|^glass_pane|^nether_brick_fence)$/.test(n) && !n.endsWith("_fence_gate")) return T.FENCE;
-  if (n === "hay_block") return T.BED;
+  if (n === "hay_block" || n === "bed" || /_bed$/.test(n)) return T.BED; // настоящие кровати — кровать и в мире душ
   if (n === "lectern") return T.LECTERN;
   if (/^(grass_block|dirt|coarse_dirt|podzol|mycelium|rooted_dirt|mud|clay|moss_block|snow|dirt_with_roots|grass_path)$/.test(n)) return T.GROUND;
   if (/^(stone|andesite|diorite|granite|deepslate|tuff|calcite|sandstone|red_sandstone|dripstone_block|smooth_basalt)$/.test(n)) return T.STONE;
