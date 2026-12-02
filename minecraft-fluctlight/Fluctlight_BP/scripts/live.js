@@ -346,7 +346,7 @@ function renderTick(stepFrac) {
     const dyaw = ((yaw - r.yaw + 540) % 360) - 180;
     r.yaw += Math.max(-20, Math.min(20, dyaw));
     try { r.e.teleport(curPos(r), { rotation: { x: 0, y: r.yaw } }); } catch { }
-    const pose = s.pose || 0, act = s.act || 0;
+    const pose = s.pose || 0, act = s.anim || 0;
     if (pose !== r.pose) { r.pose = pose; try { r.e.setProperty("fl:pose", pose); } catch { } }
     if (act !== r.act) { r.act = act; try { r.e.setProperty("fl:act", act); } catch { } }
     const walking = r.k < 1 && !pose;

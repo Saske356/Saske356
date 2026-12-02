@@ -295,7 +295,7 @@ function sense(s, souls) {
 // ---------------------------------------------------------------------
 export function soulStep(s, souls, byId, lazy = false) {
   // позы и взгляд живут только пока идёт действие жены (task.act)
-  if ((s.pose || s.lookAt || s.act) && !(s.task && !s.task.done && s.task.act)) { s.pose = 0; s.poseAt = null; s.lookAt = false; s.act = 0; }
+  if ((s.pose || s.lookAt || s.anim) && !(s.task && !s.task.done && s.task.act)) { s.pose = 0; s.poseAt = null; s.lookAt = false; s.anim = 0; }
   s.age += 1 / YEAR;
   s.mana = Math.min(s.maxMana(), (s.mana || 0) + 0.01 + (s.ge.mag ?? 0.5) * 0.02);
   if (s.shield > 0) s.shield--;
@@ -425,6 +425,7 @@ export function soulStep(s, souls, byId, lazy = false) {
 // Мозг выбирает умение. Врождённые склонности (характер) — стартовый толчок, опыт их перевешивает.
 function decide(s, sens, souls, byId, near, threat) {
   // приказ Вождя держится, пока он его не отменит (кроме опасности и сильного голода)
+  if (s.order && s.order.until && Z.step > s.order.until) s.order = null; // «побыть рядом» проходит само
   if (s.order && !threat && s.hunger < 0.8 && !(s.order.k === SK.SLEEP && s.fatigue < 0.05 && !isNight())) {
     s.task = { k: s.order.k, t: 0, done: false, ordered: true, stay: s.order.stay };
     if (s.order.act) s.task.act = { ...s.order.act }; // поза/взгляд/лежание на кровати держатся, пока не отменят
@@ -1382,12 +1383,12 @@ function actTask(s, task, souls) {
       if (!god || task.t > 200) { task.done = true; return; }
       if (md(s, god) <= 1 && Math.abs(god.y - s.y) <= 1) {
         face(s, god.x, god.z); s.lookAt = true;
-        if (a.at == null) { a.at = task.t; s.act = a.type === "kiss" ? 1 : 2; if (hooks.onAct) hooks.onAct(s, a.type); }
-        if (task.t - a.at > 7) s.act = 0; // наклон/объятие — несколько секунд
-        if (task.t - a.at > 24) task.done = true; // постоять рядом и вернуться к делам
+        if (a.at == null) { a.at = task.t; s.anim = a.type === "kiss" ? 1 : 2; if (hooks.onAct) hooks.onAct(s, a.type); }
+        if (task.t - a.at > 7) s.anim = 0; // наклон/объятие — несколько секунд
+        if (task.t - a.at > 24) { task.done = true; if (!s.order || s.order.until) s.order = { k: SK.FOLLOW, until: Z.step + 400 }; } // после ласки — побыть рядом с ним
         return;
       }
-      if (a.at != null) { s.act = 0; if (task.t - a.at > 24) task.done = true; }
+      if (a.at != null) { s.anim = 0; if (task.t - a.at > 24) task.done = true; }
       if (toward(god.x, god.z) === null) { task.done = true; task.fail = true; }
       return;
     }
