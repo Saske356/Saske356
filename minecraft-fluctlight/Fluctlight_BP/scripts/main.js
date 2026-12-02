@@ -57,6 +57,34 @@ hooks.onHeirBorn = (c) => system.run(async () => {
 const wifeSoul = () => (M.god?.spouse != null ? M.souls.get(M.god.spouse) : null);
 const wifeEnt = (w) => w && RT.ents.get(w.id)?.e;
 const lvl = (v) => (v < 0.25 ? 0 : v < 0.5 ? 1 : v < 0.75 ? 2 : 3);
+// Что муж делал с ней последним и недавние события (для разума жены; значения без запятых и «|»)
+const lastDid = { what: "-", tick: 0 };
+const recentEv = [];
+function noteDid(what) {
+  lastDid.what = what; lastDid.tick = system.currentTick;
+  recentEv.push({ what, tick: system.currentTick });
+  while (recentEv.length > 3) recentEv.shift();
+}
+const hourNow = () => { try { return Math.floor(((world.getTimeOfDay() / 1000) + 6) % 24); } catch { return 12; } }; // 0..23, 6 = рассвет
+// Есть ли рядом настоящая кровать: расстояние в блоках или -1 (кэш на 10 с, чтобы не сканировать часто)
+let bedCache = { tick: -9999, v: -1 };
+function bedNear(w) {
+  if (system.currentTick - bedCache.tick < 200) return bedCache.v;
+  bedCache.tick = system.currentTick;
+  let best = -1;
+  try {
+    const e = wifeEnt(w);
+    if (e?.isValid) {
+      const l = e.location, d = e.dimension;
+      for (let dx = -8; dx <= 8; dx += 1) for (let dz = -8; dz <= 8; dz += 1) for (let dy = -2; dy <= 2; dy += 1) {
+        const b = d.getBlock({ x: Math.floor(l.x) + dx, y: Math.floor(l.y) + dy, z: Math.floor(l.z) + dz });
+        if (b && b.typeId.endsWith("_bed") || b?.typeId === "minecraft:bed") { const dd = Math.round(Math.hypot(dx, dz)); if (best < 0 || dd < best) best = dd; }
+      }
+    }
+  } catch { }
+  bedCache.v = best;
+  return best;
+}
 function wifeCtx(w) {
   const p = world.getAllPlayers()[0];
   let near = 99;
@@ -68,7 +96,10 @@ function wifeCtx(w) {
     `preg=${preg}`, `kids=${kids}`, `near=${near}`, `night=${night}`, `task=${w.task ? w.task.k : -1}`, `mood=${w.mood.toFixed(2)}`,
     `fert=${fertility(w) > 0 ? 1 : 0}`, `home=${w.home ? 1 : 0}`, `y=${Math.floor(M.year)}`,
     `lv=${Math.round(rel(w, GOD_ID).l)}`, `tg=${Math.round(rel(w, GOD_ID).t)}`, `rs=${Math.round(rel(w, GOD_ID).r)}`,
-    `tr=${["fear", "cur", "soc", "emp", "agr", "att", "lib", "dil"].map((k) => Math.round((w.ge[k] ?? 0.5) * 9)).join("")}`].join("|");
+    `tr=${["fear", "cur", "soc", "emp", "agr", "att", "lib", "dil"].map((k) => Math.round((w.ge[k] ?? 0.5) * 9)).join("")}`,
+    `ord=${w.order ? (w.order.stay ? "stay" : w.order.k === SK.FOLLOW ? "follow" : w.order.k === SK.SLEEP ? "sleep" : w.order.k === SK.SOCIAL ? "family" : "other") : "none"}`,
+    `hr=${hourNow()}`, `bed=${bedNear(w)}`, `last=${lastDid.what}`, `ago=${lastDid.what === "-" ? 0 : Math.round((system.currentTick - lastDid.tick) / 20)}`,
+    `ev=${recentEv.map((x) => `${x.what}:${Math.round((system.currentTick - x.tick) / 20)}`).join(";") || "-"}`].join("|");
   return { ctx, near };
 }
 function wifeContext() {
@@ -94,6 +125,7 @@ const LOVE = {
 const SITU = (w) => w.preg ? ["Малыш толкается, слышишь, любимый?", "Скоро нас будет больше, родной."] : w.hunger > 0.7 ? ["Любимый, я так хочу есть...", "Найдём что-нибудь поесть, милый?"] : Z.realNight ? ["Темно... Побудь рядом, родной.", "Пойдём домой, любимый, ночь."] : w.fatigue > 0.7 ? ["Я так устала, милый...", "Отдохнём вместе?"] : null;
 function affection(p, s, act) {
   try { for (let i = 0; i < 3; i++) s && RT.ents.get(s.id)?.e && p.dimension.spawnParticle("minecraft:heart_particle", { x: RT.ents.get(s.id).e.location.x + (Math.random() - 0.5), y: RT.ents.get(s.id).e.location.y + 2, z: RT.ents.get(s.id).e.location.z + (Math.random() - 0.5) }); } catch { }
+  if (s.wife) noteDid(act);
   const what = { hug: "обнял тебя", kiss: "поцеловал тебя", love: "сказал тебе: «Я люблю тебя»" }[act];
   s.rAcc += 0.5 * (s.ge.att ?? 0.5) + 0.3 * (s.ge.lib ?? 0.5);
   s.mood = Math.min(1, s.mood + 0.05);

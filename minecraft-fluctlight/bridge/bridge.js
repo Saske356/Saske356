@@ -60,8 +60,16 @@ async function readWife() {
 }
 const TR = ["страх", "любопытство", "общительность", "сочувствие", "вспыльчивость", "привязанность", "страстность", "трудолюбие"];
 const TASK = ["ищет еду", "ест", "охотится", "рубит дерево", "добывает камень", "мастерит", "строит дом", "спит", "дерётся", "убегает", "идёт за мужем", "с детьми", "возится с полем", "ставит свет", "бродит по округе"];
+const EV = { hug: "обнял тебя", kiss: "поцеловал тебя", love: "сказал, что любит тебя" };
 function describe(st) {
   const lv = (v, a) => a[+v] || a[0];
+  const hr = st.hr === undefined ? null : +st.hr;
+  const tod = hr === null ? "" : hr < 5 ? "глубокая ночь" : hr < 9 ? "утро" : hr < 17 ? "день" : hr < 21 ? "вечер" : "ночь";
+  const ord = { stay: "ты стоишь на месте и ждёшь, как он просил", follow: "ты идёшь за мужем, как он просил", sleep: "ты отдыхаешь, как он просил", family: "ты с детьми, как он просил" }[st.ord];
+  const ago = +st.ago || 0;
+  const when = (s) => (s < 60 ? Math.round(s) + " сек" : Math.round(s / 60) + " мин") + " назад";
+  const lastS = EV[st.last] ? `муж ${EV[st.last]} (${ago < 15 ? "только что" : when(ago)})` : "";
+  const evs = (st.ev && st.ev !== "-" ? st.ev.split(";") : []).map((x) => x.split(":")).filter((x) => EV[x[0]] && +x[1] > ago + 1).map((x) => `${EV[x[0]]} (${when(+x[1])})`);
   const parts = [
     `тебе ${st.age} лет`,
     lv(st.hun, ["ты сыта", "немного хочется есть", "ты голодна", "ты очень голодна, сводит живот"]),
@@ -70,9 +78,12 @@ function describe(st) {
     +st.preg ? `ты беременна, ${st.preg}-й месяц` : "",
     +st.kids ? `детей: ${st.kids}` : "детей пока нет",
     +st.near <= 3 ? "муж совсем рядом" : +st.near <= 16 ? "муж неподалёку" : "мужа рядом нет, ты его не видишь",
-    +st.night ? "сейчас ночь, темно" : "сейчас день",
+    tod ? `сейчас ${tod}${/ночь/.test(tod) ? ", темно" : ""}` : +st.night ? "сейчас ночь, темно" : "сейчас день",
     +st.home ? "у вас есть жилище" : "своего жилища пока нет",
-    st.task >= 0 ? `ты сейчас ${TASK[st.task] || "занята своим"}` : "",
+    st.bed !== undefined ? (+st.bed >= 0 ? `кровать рядом (шагов: ${st.bed})` : "кровати поблизости нет") : "",
+    ord || (st.task >= 0 ? `ты сейчас ${TASK[st.task] || "занята своим"}` : ""),
+    lastS,
+    evs.length ? "перед этим муж " + evs.join(", ") : "",
     +st.mood > 0.05 ? "на душе хорошо" : +st.mood < -0.05 ? "на душе тяжело" : "",
   ];
   return parts.filter(Boolean).join("; ") + ".";
@@ -80,26 +91,68 @@ function describe(st) {
 const traits = (st) => (st.tr || "55555555").split("").map((d, i) => `${TR[i]} ${d}`).join(", ");
 
 // ---------------------------------------------------------------------
+//  Контракт ответа (тот же, что в пакете «Разум жены (сервер)»)
+// ---------------------------------------------------------------------
+const ACTIONS = ["none", "follow", "stay", "come", "bed", "sleep", "kiss", "hug", "look", "sit", "stand", "eat", "forage", "hunt", "build", "chop", "mine", "craft", "farm", "explore", "family", "flee", "fight", "free"];
+const normDo = (d) => { const x = String(d ?? "").toLowerCase().replace(/[^a-z]/g, ""); return ACTIONS.includes(x) ? x : "none"; };
+// первый целый {...} из ответа; терпит ```json, лишний текст, скобки внутри строк, обрезанный JSON
+function extractJson(text) {
+  const t = String(text ?? "").replace(/```(?:json)?/gi, "");
+  for (let i = t.indexOf("{"); i >= 0; i = t.indexOf("{", i + 1)) {
+    let depth = 0, inStr = false, esc = false;
+    for (let j = i; j < t.length; j++) {
+      const c = t[j];
+      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) {
+        try { const o = JSON.parse(t.slice(i, j + 1)); if (o && typeof o === "object" && !Array.isArray(o)) return o; } catch { }
+        break;
+      }
+    }
+  }
+  const g = (k) => { const m = t.match(new RegExp('"' + k + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)', "s")); return m ? m[1].replace(/\\n/g, " ").replace(/\\"/g, '"').replace(/\\\\/g, "\\") : null; };
+  const say = g("say");
+  return say !== null ? { say, do: g("do") ?? "none", remember: g("remember") ?? "" } : null;
+}
+const normalize = (o) => ({
+  say: String(o?.say ?? "").replace(/\s+/g, " ").trim().slice(0, 300),
+  do: normDo(o?.do),
+  remember: String(o?.remember ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+});
+
+// ---------------------------------------------------------------------
 //  Языковая модель
 // ---------------------------------------------------------------------
-async function ask(st, heard) {
-  const sys = PROMPT.replaceAll("{name}", st.n).replaceAll("{chief}", cfg.chiefName || "Вождь")
-    .replace("{traits}", traits(st)).replace("{state}", describe(st)).replace("{facts}", mem.facts.slice(-20).join("; ") || "пока ничего");
-  const messages = [{ role: "system", content: sys }, ...mem.history.slice(-cfg.historySize || -20), { role: "user", content: heard }];
+async function callModel(messages, strict) {
+  const body = { model: prov.model, messages, temperature: strict ? 0.6 : (cfg.temperature ?? 0.85), max_tokens: 250 };
+  if (!strict && cfg.penalties !== false) { body.frequency_penalty = 0.6; body.presence_penalty = 0.3; }
   const res = await fetch(prov.base + "/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(cfg.apiKey ? { Authorization: "Bearer " + cfg.apiKey } : {}) },
-    body: JSON.stringify({ model: prov.model, messages, temperature: cfg.temperature ?? 0.9, max_tokens: 220 }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) throw new Error(`модель ответила ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const j = await res.json();
   const text = j.choices?.[0]?.message?.content || "";
-  const m = text.match(/\{[\s\S]*\}/);
+  const o = extractJson(text);
+  if (!o) throw new Error("ответ без JSON: " + String(text).slice(0, 120));
+  return normalize(o);
+}
+async function ask(st, heard) {
+  const sys = PROMPT.replaceAll("{name}", st.n).replaceAll("{chief}", cfg.chiefName || "Вождь")
+    .replace("{traits}", () => traits(st)).replace("{state}", () => describe(st)).replace("{facts}", () => mem.facts.slice(-20).join("; ") || "пока ничего");
+  const n = cfg.historySize || 40;
+  const messages = [{ role: "system", content: sys }, ...mem.history.slice(-n), { role: "user", content: heard }];
   let out;
-  try { out = JSON.parse(m ? m[0] : text); } catch { out = { say: text.replace(/[{}"]/g, "").trim(), do: "none" }; }
-  mem.history.push({ role: "user", content: heard }, { role: "assistant", content: JSON.stringify(out) });
-  if (mem.history.length > 60) mem.history.splice(0, mem.history.length - 60);
-  if (out.remember) mem.facts.push(String(out.remember).slice(0, 120));
+  try { out = await callModel(messages, false); }
+  catch (e) {
+    log("повтор после сбоя:", e.message);
+    out = await callModel([...messages, { role: "system", content: 'Ответь одной строкой JSON: {"say": "...", "do": "none", "remember": ""}. Больше ничего.' }], true);
+  }
+  mem.history.push({ role: "user", content: heard }, { role: "assistant", content: JSON.stringify({ say: out.say, do: out.do }) });
+  if (mem.history.length > 40) mem.history.splice(0, mem.history.length - 40);
+  if (out.remember) mem.facts.push(out.remember.slice(0, 120));
   if (mem.facts.length > 60) mem.facts.splice(0, mem.facts.length - 60);
   saveMem();
   return out;
@@ -113,8 +166,12 @@ async function wifeHears(text, who) {
     if (!st) { log("жена не найдена в игре (она далеко или ещё не появилась)"); return; }
     if (+st.near > (cfg.hearDistance || 16) && !text.toLowerCase().includes(st.n.toLowerCase())) return; // не слышит
     const heard = `${who === "self" ? "" : (cfg.chiefName || "Вождь") + " говорит тебе: "}${text}`;
+    const t0 = Date.now();
     const out = await ask(st, heard);
     const payload = JSON.stringify({ say: out.say || "", do: out.do || "none", remember: out.remember || "" });
+    // «печатает»: ответ приходит не мгновенно (0.8–3 с)
+    const wait = out.say ? Math.min(3000, Math.max(800, 400 + out.say.length * 30)) - (Date.now() - t0) : 0;
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     await command("scriptevent fl:wife " + payload);
     log(`${st.n}: ${out.say} [${out.do}]`);
   } catch (e) { log("ошибка:", e.message); } finally { busy = false; }
