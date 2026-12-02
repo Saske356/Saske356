@@ -1,0 +1,439 @@
+<title>Окошко: запись в Telegram</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Telegram-бот онлайн-записи для мастеров и салонов Казани">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Manrope:wght@400;500;700&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: страница как дневное расписание. Свободное окошко = зелёный слот, занятое = зачёркнутое. Главный герой: живое демо бота в телефоне. */
+:root {
+  --bg: #eef1f6;
+  --surface: #ffffff;
+  --ink: #18202f;
+  --muted: #5a6477;
+  --line: #d9dfe9;
+  --accent: #1f5f8b;          /* чернила записи: кнопки, ссылки */
+  --accent-ink: #ffffff;
+  --free: #11845b;            /* свободное окошко */
+  --free-bg: #e3f4ec;
+  --taken: #b4bccb;
+  --chat: #dfe7f1;            /* фон чата в телефоне */
+  --bubble-bot: #ffffff;
+  --bubble-me: #d6f0c8;
+  --phone: #18202f;
+  --f-display: "Unbounded", "Arial Black", system-ui, sans-serif;
+  --f-body: "Manrope", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --r: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f141d; --surface: #171e2a; --ink: #e8edf5; --muted: #9aa5b8; --line: #283244;
+    --accent: #6fb0e0; --accent-ink: #0f141d; --free: #4fd09a; --free-bg: #173328; --taken: #4b5568;
+    --chat: #121a26; --bubble-bot: #1f2938; --bubble-me: #2b4a2f; --phone: #05080d;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f141d; --surface: #171e2a; --ink: #e8edf5; --muted: #9aa5b8; --line: #283244;
+  --accent: #6fb0e0; --accent-ink: #0f141d; --free: #4fd09a; --free-bg: #173328; --taken: #4b5568;
+  --chat: #121a26; --bubble-bot: #1f2938; --bubble-me: #2b4a2f; --phone: #05080d;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink);
+  font: 16px/1.6 var(--f-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 48px;
+}
+.wrap { max-width: 1080px; margin: 0 auto; }
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: clamp(30px, 5.4vw, 54px); font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: clamp(24px, 3.4vw, 34px); font-weight: 700; }
+h3 { font-size: 17px; font-weight: 500; }
+p { margin: 0; }
+a { color: var(--accent); }
+.mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.label { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+
+/* шапка */
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 20px; }
+.logo { display: flex; align-items: center; gap: 10px; font-family: var(--f-display); font-weight: 700; font-size: 20px; text-decoration: none; color: var(--ink); }
+.logo-mark { width: 30px; height: 30px; border-radius: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 5px; background: var(--ink); }
+.logo-mark i { border-radius: 2px; background: var(--taken); }
+.logo-mark i:nth-child(2) { background: var(--free); }
+.top nav { display: flex; gap: 20px; font-weight: 500; }
+.top nav a { color: var(--muted); text-decoration: none; }
+.top nav a:hover { color: var(--ink); }
+@media (max-width: 640px) { .top nav { display: none; } }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; cursor: pointer;
+  font: 700 16px/1 var(--f-body); padding: 15px 22px; border-radius: 12px; text-decoration: none; }
+.btn-main { background: var(--accent); color: var(--accent-ink); }
+.btn-ghost { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
+.btn:focus-visible, button:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid var(--free); outline-offset: 2px; }
+
+/* герой */
+.hero { display: grid; grid-template-columns: 1.1fr .9fr; gap: 48px; align-items: center; padding-block: 28px 64px; }
+.hero > * { min-width: 0; }
+.hero .lead { font-size: 19px; color: var(--muted); margin-top: 20px; max-width: 34em; }
+.hero .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+.slots-line { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 32px; }
+.slot { font: 500 14px/1 var(--f-mono); padding: 8px 10px; border-radius: 8px; background: var(--surface); color: var(--taken);
+  text-decoration: line-through; box-shadow: inset 0 0 0 1px var(--line); }
+.slot.free { background: var(--free-bg); color: var(--free); text-decoration: none; box-shadow: none; font-weight: 500; }
+.slots-cap { font-size: 14px; color: var(--muted); margin-top: 10px; }
+@media (max-width: 860px) { .hero { grid-template-columns: 1fr; gap: 40px; } }
+
+/* телефон с демо */
+.phone { width: 100%; max-width: 360px; margin: 0 auto; background: var(--phone); border-radius: 38px; padding: 12px; box-shadow: 0 30px 60px -30px rgba(10, 20, 40, .45); }
+.screen { background: var(--chat); border-radius: 28px; overflow: hidden; display: flex; flex-direction: column; height: 560px; }
+.chat-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.ava { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font: 700 14px var(--f-display); flex: none; }
+.chat-head b { display: block; font-size: 15px; line-height: 1.2; }
+.chat-head small { color: var(--muted); font-size: 12px; }
+.feed { flex: 1; overflow-y: auto; padding: 14px 12px; display: flex; flex-direction: column; gap: 8px; scroll-behavior: smooth; }
+.msg { max-width: 86%; padding: 9px 12px; border-radius: 14px; font-size: 14.5px; line-height: 1.45; animation: pop .25s ease-out; }
+.msg.bot { background: var(--bubble-bot); border-bottom-left-radius: 4px; align-self: flex-start; }
+.msg.me { background: var(--bubble-me); border-bottom-right-radius: 4px; align-self: flex-end; }
+.msg.owner { background: var(--free-bg); color: var(--ink); align-self: stretch; max-width: 100%; border-radius: 10px; font-size: 13.5px; box-shadow: inset 3px 0 0 var(--free); }
+.msg .k { display: grid; gap: 6px; margin-top: 8px; }
+.msg .k.c2 { grid-template-columns: 1fr 1fr; }
+.msg .k.c3 { grid-template-columns: repeat(3, 1fr); }
+.msg .k.c4 { grid-template-columns: repeat(4, 1fr); }
+.msg .k button { font: 500 13.5px var(--f-body); padding: 9px 6px; border-radius: 9px; border: 0; cursor: pointer; background: var(--chat); color: var(--accent); }
+.msg .k button.t { font-family: var(--f-mono); }
+.msg .k button:hover { filter: brightness(.96); }
+.msg .k button[disabled] { opacity: .45; cursor: default; }
+@keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .msg { animation: none; } .feed { scroll-behavior: auto; } }
+.demo-cap { text-align: center; font-size: 14px; color: var(--muted); margin-top: 14px; }
+
+/* секции */
+section.block { padding-block: 56px; border-top: 1px solid var(--line); }
+.block-head { display: grid; gap: 12px; max-width: 40em; margin-bottom: 32px; }
+.block-head p { color: var(--muted); font-size: 18px; }
+
+.pains { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; }
+.pains > div { display: grid; gap: 8px; align-content: start; }
+.pains .time { font: 500 14px var(--f-mono); color: var(--muted); }
+.pains p { color: var(--muted); }
+@media (max-width: 760px) { .pains { grid-template-columns: 1fr; gap: 24px; } }
+
+/* калькулятор */
+.calc { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; background: var(--surface); border-radius: 22px; padding: clamp(20px, 4vw, 40px); }
+.calc > * { min-width: 0; }
+.field { display: grid; gap: 6px; margin-bottom: 20px; }
+.field label { font-weight: 700; display: flex; justify-content: space-between; gap: 12px; }
+.field output { font-family: var(--f-mono); color: var(--accent); }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.result .big { font: 700 clamp(34px, 5vw, 52px)/1.1 var(--f-display); color: var(--free); font-variant-numeric: tabular-nums; margin-block: 8px; }
+.result p { color: var(--muted); }
+.result .note { font-size: 13px; margin-top: 14px; }
+@media (max-width: 760px) { .calc { grid-template-columns: 1fr; gap: 24px; } }
+
+.features { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 48px; }
+.feat { display: grid; grid-template-columns: 22px 1fr; gap: 14px; padding-block: 18px; border-bottom: 1px solid var(--line); }
+.feat .dot { width: 12px; height: 12px; border-radius: 3px; background: var(--free); margin-top: 7px; }
+.feat p { color: var(--muted); margin-top: 4px; }
+@media (max-width: 760px) { .features { grid-template-columns: 1fr; } }
+
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; counter-reset: s; }
+.step { display: grid; gap: 8px; align-content: start; }
+.step::before { counter-increment: s; content: "Шаг " counter(s); font: 500 13px var(--f-mono); color: var(--accent); }
+.step p { color: var(--muted); }
+@media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }
+
+.prices { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
+.price { background: var(--surface); border-radius: 20px; padding: 28px; display: grid; gap: 14px; align-content: start; }
+.price.main { box-shadow: inset 0 0 0 2px var(--accent); }
+.price .sum { font: 700 34px/1 var(--f-display); font-variant-numeric: tabular-nums; }
+.price .sum small { font: 500 16px var(--f-body); color: var(--muted); }
+.price ul { margin: 0; padding-left: 20px; color: var(--muted); display: grid; gap: 6px; }
+.trial { margin-top: 20px; padding: 16px 20px; border-radius: 14px; background: var(--free-bg); color: var(--ink); }
+@media (max-width: 760px) { .prices { grid-template-columns: 1fr; } }
+
+.faq { display: grid; gap: 10px; max-width: 760px; }
+details { background: var(--surface); border-radius: 14px; padding: 16px 20px; }
+summary { cursor: pointer; font-weight: 700; }
+details p { color: var(--muted); margin-top: 10px; }
+
+.contact { background: var(--ink); color: var(--bg); border-radius: 24px; padding: clamp(24px, 5vw, 48px); display: grid; gap: 18px; }
+.contact p { color: var(--taken); max-width: 34em; }
+.contact .btn-main { background: var(--free); color: var(--surface); justify-self: start; }
+.contact .handle { font: 500 18px var(--f-mono); color: var(--bg); user-select: all; }
+footer { color: var(--muted); font-size: 14px; padding-top: 32px; }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <a class="logo" href="#top"><span class="logo-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Окошко</a>
+    <nav aria-label="Разделы">
+      <a href="#demo">Демо</a>
+      <a href="#money">Выгода</a>
+      <a href="#price">Цены</a>
+      <a href="#faq">Вопросы</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div>
+        <span class="label">Бот записи для мастеров и салонов Казани</span>
+        <h1 style="margin-top:14px">Клиенты записываются сами. Вы спокойно работаете.</h1>
+        <p class="lead">Бот в Telegram показывает свободные окошки, записывает клиента и сам напоминает ему о визите. Вам приходит уведомление, переписка больше не нужна.</p>
+        <div class="cta">
+          <a class="btn btn-main" href="#contact">Хочу такого бота</a>
+          <a class="btn btn-ghost" href="#demo">Попробовать демо</a>
+        </div>
+        <div class="slots-line" aria-hidden="true">
+          <span class="slot">10:00</span><span class="slot">11:00</span><span class="slot free">12:30</span>
+          <span class="slot">13:30</span><span class="slot free">15:00</span><span class="slot free">16:30</span><span class="slot">18:00</span>
+        </div>
+        <p class="slots-cap">Клиент видит только свободное время. Двойной записи не бывает.</p>
+      </div>
+
+      <div id="demo">
+        <div class="phone">
+          <div class="screen">
+            <div class="chat-head">
+              <span class="ava">Б</span>
+              <div><b>Барбершоп «Демо»</b><small>бот</small></div>
+            </div>
+            <div class="feed" id="feed" aria-live="polite"></div>
+          </div>
+        </div>
+        <p class="demo-cap">Это живое демо. Нажимайте кнопки, как клиент.</p>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="block-head">
+        <span class="label">Знакомо?</span>
+        <h2>Запись через директ отнимает часы</h2>
+      </div>
+      <div class="pains">
+        <div><span class="time">23:40</span><h3>«А на завтра есть окошко?»</h3><p>Клиенты пишут ночью и во время работы. Пока вы с клиентом, остальные ждут ответа или уходят к другому мастеру.</p></div>
+        <div><span class="time">14:00</span><h3>Клиент не пришёл</h3><p>Записался неделю назад и забыл. Окошко пропало, деньги тоже. Бот напоминает за сутки и за 2 часа.</p></div>
+        <div><span class="time">09:15</span><h3>Расписание в голове</h3><p>Тетрадка, заметки, скрины переписок. С ботом все записи в одном месте, по дням, с телефонами.</p></div>
+      </div>
+    </section>
+
+    <section class="block" id="money">
+      <div class="block-head">
+        <span class="label">Посчитайте сами</span>
+        <h2>Сколько стоят неявки</h2>
+        <p>Подвиньте ползунки под свою работу.</p>
+      </div>
+      <div class="calc">
+        <div>
+          <div class="field">
+            <label for="c-clients">Клиентов в неделю <output id="o-clients" class="mono"></output></label>
+            <input id="c-clients" type="range" min="5" max="150" step="5" value="40">
+          </div>
+          <div class="field">
+            <label for="c-check">Средний чек <output id="o-check" class="mono"></output></label>
+            <input id="c-check" type="range" min="500" max="6000" step="100" value="1500">
+          </div>
+          <div class="field">
+            <label for="c-noshow">Сколько не приходит <output id="o-noshow" class="mono"></output></label>
+            <input id="c-noshow" type="range" min="0" max="25" step="1" value="8">
+          </div>
+        </div>
+        <div class="result">
+          <span class="label">Вы теряете в месяц</span>
+          <div class="big" id="lost">0 ₽</div>
+          <p id="saved"></p>
+          <p class="note">Расчёт примерный: месяц считаем как 4,3 недели. Сколько неявок уберут напоминания, зависит от ваших клиентов.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="block-head">
+        <span class="label">Что умеет бот</span>
+        <h2>Всё для записи, ничего лишнего</h2>
+      </div>
+      <div class="features">
+        <div class="feat"><span class="dot"></span><div><h3>Запись 24/7</h3><p>Услуга, мастер, день и время в пару нажатий. Клиенту не нужно ничего скачивать: всё в Telegram.</p></div></div>
+        <div class="feat"><span class="dot"></span><div><h3>Напоминания</h3><p>За сутки и за 2 часа, с кнопками «Приду» и «Отменить». Отмена сразу освобождает окошко.</p></div></div>
+        <div class="feat"><span class="dot"></span><div><h3>Уведомления вам</h3><p>О каждой новой записи, отмене и подтверждении. С именем и телефоном клиента.</p></div></div>
+        <div class="feat"><span class="dot"></span><div><h3>Расписание по дням</h3><p>Кто, когда, на что записан. Можно отменить запись, клиент получит сообщение.</p></div></div>
+        <div class="feat"><span class="dot"></span><div><h3>Несколько мастеров</h3><p>У каждого свои услуги. Клиент выбирает мастера или «любого свободного».</p></div></div>
+        <div class="feat"><span class="dot"></span><div><h3>Статистика</h3><p>Записи и примерная выручка на неделю вперёд и за прошлый месяц.</p></div></div>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="block-head">
+        <span class="label">Как подключить</span>
+        <h2>Запуск за один день</h2>
+      </div>
+      <div class="steps">
+        <div class="step"><h3>Пишете мне</h3><p>Присылаете список услуг с ценами и длительностью, мастеров и часы работы.</p></div>
+        <div class="step"><h3>Я настраиваю бота</h3><p>Под ваше название и услуги. Вы проверяете и говорите, что поменять.</p></div>
+        <div class="step"><h3>Ставите ссылку</h3><p>В шапку Instagram, VK, Telegram-канала и в 2ГИС. Клиенты начинают записываться сами.</p></div>
+      </div>
+    </section>
+
+    <section class="block" id="price">
+      <div class="block-head">
+        <span class="label">Цены</span>
+        <h2>Дешевле, чем одна пропавшая запись в неделю</h2>
+      </div>
+      <div class="prices">
+        <div class="price">
+          <h3>Частный мастер</h3>
+          <div class="sum">3 000 ₽ <small>настройка</small></div>
+          <div class="sum" style="font-size:24px">500 ₽ <small>в месяц</small></div>
+          <ul><li>Один мастер, до 15 услуг</li><li>Напоминания и уведомления</li><li>Сервер и поддержка включены</li></ul>
+        </div>
+        <div class="price main">
+          <h3>Салон или барбершоп</h3>
+          <div class="sum">5 000 ₽ <small>настройка</small></div>
+          <div class="sum" style="font-size:24px">1 000 ₽ <small>в месяц</small></div>
+          <ul><li>Несколько мастеров, у каждого свои услуги</li><li>Расписание и статистика для владельца</li><li>Сервер и поддержка включены</li></ul>
+        </div>
+      </div>
+      <p class="trial"><b>Первая неделя бесплатно.</b> Не понравится, ничего не платите. Работаю как самозанятый, даю чек.</p>
+    </section>
+
+    <section class="block" id="faq">
+      <div class="block-head"><span class="label">Вопросы</span><h2>Частые вопросы</h2></div>
+      <div class="faq">
+        <details><summary>Клиентам нужно что-то устанавливать?</summary><p>Нет. Бот работает внутри Telegram, он есть почти у всех. Клиент переходит по ссылке и сразу записывается.</p></details>
+        <details><summary>А если у клиента нет Telegram?</summary><p>Он запишется как раньше, по телефону. Вы добавите его сами, а все остальные будут записываться через бота.</p></details>
+        <details><summary>Мне нужно разбираться в технике?</summary><p>Нет. Настройку и сервер я беру на себя. Вам приходят сообщения о записях, а расписание открывается одной командой.</p></details>
+        <details><summary>Можно поменять цены или услуги потом?</summary><p>Да. Пишете мне, я меняю в тот же день. Это входит в ежемесячную оплату.</p></details>
+        <details><summary>Чем это лучше больших сервисов записи?</summary><p>Не нужно ставить приложение и разбираться в сложной админке. Бот простой, свой, под ваше название, и стоит дешевле.</p></details>
+      </div>
+    </section>
+
+    <section class="block" id="contact">
+      <div class="contact">
+        <h2>Попробуйте неделю бесплатно</h2>
+        <p>Напишите в Telegram, пришлю ссылку на демо и отвечу на вопросы. Настрою бота под вас за день.</p>
+        <span class="handle" id="handle">@ваш_ник</span>
+        <a class="btn btn-main" id="tg-link" href="#contact">Написать в Telegram</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>Окошко · Казань · Telegram-боты для записи</footer>
+</div>
+
+<script>
+// Поменяйте на свой ник в Telegram (без @), и кнопка начнёт открывать чат.
+const TG_NICK = "";
+
+(function setupContact() {
+  if (!TG_NICK) return;
+  document.getElementById("handle").textContent = "@" + TG_NICK;
+  document.getElementById("tg-link").href = "https://t.me/" + TG_NICK;
+})();
+
+/* ---------- калькулятор неявок ---------- */
+const rub = n => Math.round(n).toLocaleString("ru-RU") + " ₽";
+function calc() {
+  const clients = +document.getElementById("c-clients").value;
+  const check = +document.getElementById("c-check").value;
+  const noshow = +document.getElementById("c-noshow").value;
+  document.getElementById("o-clients").textContent = clients;
+  document.getElementById("o-check").textContent = rub(check);
+  document.getElementById("o-noshow").textContent = noshow + "%";
+  const lost = clients * 4.3 * noshow / 100 * check;
+  document.getElementById("lost").textContent = rub(lost);
+  const half = lost / 2;
+  document.getElementById("saved").textContent = lost > 0
+    ? `Если напоминания вернут хотя бы половину неявок, это ${rub(half)} в месяц. Бот стоит от 500 ₽.`
+    : "Неявок нет? Тогда бот сэкономит вам время на переписке.";
+}
+["c-clients", "c-check", "c-noshow"].forEach(id => document.getElementById(id).addEventListener("input", calc));
+calc();
+
+/* ---------- живое демо бота ---------- */
+const feed = document.getElementById("feed");
+const WD = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+const MON = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+const SERVICES = [["Мужская стрижка", 1200], ["Оформление бороды", 800], ["Стрижка + борода", 1800], ["Детская стрижка", 900]];
+const pick = {};
+
+function msg(cls, html, buttons, cols) {
+  const el = document.createElement("div");
+  el.className = "msg " + cls;
+  el.innerHTML = html;
+  if (buttons) {
+    const k = document.createElement("div");
+    k.className = "k" + (cols ? " c" + cols : "");
+    buttons.forEach(([text, fn, extra]) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = text;
+      if (extra) b.className = extra;
+      b.addEventListener("click", () => {
+        k.querySelectorAll("button").forEach(x => x.disabled = true);
+        fn(text);
+      });
+      k.appendChild(b);
+    });
+    el.appendChild(k);
+  }
+  feed.appendChild(el);
+  feed.scrollTop = feed.scrollHeight;
+  return el;
+}
+const later = (fn, ms) => setTimeout(fn, window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ms);
+
+function stepServices() {
+  msg("bot", "<b>Барбершоп «Демо»</b><br>Запишитесь за минуту. Выберите услугу:",
+    SERVICES.map(([n, p]) => [`${n} · ${p.toLocaleString("ru-RU")} ₽`, () => {
+      pick.service = n; pick.price = p;
+      msg("me", n);
+      later(stepDays, 350);
+    }]));
+}
+
+function stepDays() {
+  const days = [];
+  const d = new Date();
+  for (let i = 0; days.length < 6; i++) {
+    const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + i);
+    const label = i === 0 ? "Сегодня" : i === 1 ? "Завтра" : `${WD[x.getDay()]} ${x.getDate()}.${String(x.getMonth() + 1).padStart(2, "0")}`;
+    days.push([label, () => {
+      pick.day = x; msg("me", label);
+      later(stepTimes, 350);
+    }]);
+  }
+  msg("bot", "Выберите день:", days, 3);
+}
+
+function stepTimes() {
+  // Часть времени уже занята: бот показывает только свободное.
+  const all = ["10:00", "10:30", "11:00", "12:30", "13:00", "14:30", "15:00", "16:30", "17:00", "18:30", "19:00", "20:00"];
+  const seed = pick.day.getDate();
+  const free = all.filter((_, i) => (i * 7 + seed) % 3 !== 0);
+  msg("bot", "Свободное время:", free.map(t => [t, () => {
+    pick.time = t; msg("me", t);
+    later(stepDone, 400);
+  }, "t"]), 4);
+}
+
+function stepDone() {
+  const x = pick.day;
+  const when = `${WD[x.getDay()]}, ${x.getDate()} ${MON[x.getMonth()]}, ${pick.time}`;
+  msg("bot", `🎉 <b>Вы записаны!</b><br>${pick.service}<br>${when}<br>📍 Казань, ул. Баумана, 1<br><br>Напомним за день и за 2 часа.`);
+  later(() => msg("owner", `<b>Владельцу пришло:</b><br>🆕 Новая запись: ${when}, ${pick.service}, Иван, +7 900 123-45-67`), 900);
+  later(() => msg("bot", `⏰ <b>Напоминание.</b> Завтра у вас запись: ${pick.service}, ${pick.time}.`,
+    [["✅ Приду", () => { msg("me", "✅ Приду"); later(() => msg("bot", "Спасибо, ждём вас!", [["Записаться ещё раз", restart]]), 350); }],
+     ["❌ Отменить", () => { msg("me", "❌ Отменить"); later(() => msg("bot", "Запись отменена, окошко снова свободно.", [["Записаться ещё раз", restart]]), 350); }]], 2), 2200);
+}
+
+function restart() {
+  feed.innerHTML = "";
+  stepServices();
+}
+stepServices();
+</script>
