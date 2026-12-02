@@ -570,12 +570,12 @@ function runCommand(s, c, souls) {
     case "light": if (get(fx, fy, fz) === T.AIR) set(fx, fy, fz, T.TORCH); else if (get(fx, fy + 1, fz) === T.AIR) set(fx, fy + 1, fz, T.TORCH); break;
     case "heal": s.hp = Math.min(20, s.hp + 8); s.rAcc += 1; break;
     case "bloom": if (get(fx, fy, fz) === T.AIR && solid(get(fx, fy - 1, fz))) { set(fx, fy - 1, fz, T.GROUND); set(fx, fy, fz, T.BUSH); } break;
-    case "smite": { const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz) || whoAt(Z.mobs, fx, fy, fz); if (v) { if (v.real) { if (hooks.onHitMob) hooks.onHitMob(s, v, 8); } else if (v.hurt) v.hurt(8, s, "murder"); else v.hp -= 8; } break; }
+    case "smite": { const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz) || whoAt(Z.mobs, fx, fy, fz); if (v && !v.wife) { if (v.real) { if (hooks.onHitMob) hooks.onHitMob(s, v, 8); } else if (v.hurt) v.hurt(8, s, "murder"); else v.hp -= 8; } break; }
     case "stone": if (get(fx, fy, fz) === T.AIR) set(fx, fy, fz, T.COBBLE); break;
     case "water": if (get(fx, fy, fz) === T.AIR && solid(get(fx, fy - 1, fz))) set(fx, fy, fz, T.WATER); break;
     case "fire": {
       const v = whoAt(souls, fx, fy, fz) || whoAt(Z.beasts, fx, fy, fz) || whoAt(Z.shades, fx, fy, fz);
-      if (v) { if (v.hurt) v.hurt(5, s, "murder"); else v.hp -= 6; }
+      if (v && !v.wife) { if (v.hurt) v.hurt(5, s, "murder"); else v.hp -= 6; }
       if (s.inv.meat) { const n = s.inv.meat; s.take("meat", n); s.give("cooked_meat", n); }
       break;
     }
@@ -777,6 +777,7 @@ function attack(s, fx, fy, fz, souls) {
   const dmg = (1 + wpn) * s.str() * (s.isChild() ? 0.5 : 1) * (s.preg ? 0.6 : 1);
   if (wpn >= 2) first("weapon", `${s.name} впервые ударил оружием.`);
   const god = whoAt(Z.gods, fx, fy, fz);
+  if (god && s.wife) return; // жена на мужа руку не поднимает
   if (god) {
     s.rAcc += dmg * 0.4 * s.agr();
     if (hooks.onHitGod) hooks.onHitGod(s, god, dmg);
@@ -784,6 +785,7 @@ function attack(s, fx, fy, fz, souls) {
     return;
   }
   const o = whoAt(souls, fx, fy, fz);
+  if (o && o.wife && o !== s) { s.th = "Это жена Вождя. Тронуть её — навлечь гнев Бога."; return; } // жена Вождя неприкосновенна
   if (o && o !== s) {
     o.hurt(dmg, s, "murder");
     bump(o, s.id, { t: -15, r: 20, f: -5 });
