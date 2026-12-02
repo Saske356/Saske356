@@ -5,8 +5,8 @@
 import * as NN from "./nn.js";
 import { randomGenome, childGenome, express, genomeFromTraits } from "./genome.js";
 import { rel as relOf, bump, decay as relDecay, witnessAffair } from "./relations.js";
-import { isProt } from "./grid.js";
-import { YEAR, Z, T, TN, W, D, get, set, solid, lit, sheltered, isNight, I, inside, standable, surfaceY, exposed, nearType, KINDS, CMD_DEFS, NSYM, creatureMove, XYZ } from "./grid.js";
+import { isProt, protKey } from "./grid.js";
+import { YEAR, Z, T, TN, W, D, get, set, solid, lit, sheltered, solidFor, isNight, I, inside, standable, surfaceY, exposed, nearType, KINDS, CMD_DEFS, NSYM, creatureMove, XYZ } from "./grid.js";
 
 // Общее состояние мира душ (сохраняется)
 export const M = {
@@ -433,6 +433,7 @@ function decide(s, sens, souls, byId, near, threat) {
   }
   // жена ночью спит (если не голодна и нет опасности) — как любой человек
   if (s.wife && isNight() && !threat && s.hunger < 0.7 && !s.order) { s.task = { k: SK.SLEEP, t: 0, done: false }; return; }
+  syncHomes();
   const g = s.ge, night = isNight();
   const b = new Float32Array(NN.NM);
   const hasFood = sens[39] > 0, beast = Z.prey.some((x) => Math.abs(x.x - s.x) + Math.abs(x.z - s.z) < 16);
@@ -471,7 +472,7 @@ function decide(s, sens, souls, byId, near, threat) {
   if (!hasFood || s.hunger < 0.2) b[SK.EAT] = NO;
   if (!beast || child) b[SK.HUNT] = NO;
   if (!canCraftAny(s)) b[SK.CRAFT] = NO;
-  if (child || (home && (s.homeQ ?? 0) >= 0.95)) b[SK.BUILD] = NO;
+  if (child || (home && (s.homeQ ?? 0) >= 0.8) || (s.buildFailY != null && M.year - s.buildFailY < 0.4)) b[SK.BUILD] = NO;
   if (s.wife && night) b[SK.SLEEP] += 2.5 + 3 * s.fatigue; // жена ночью ложится спать
   if (s.fatigue < 0.3 && !night) b[SK.SLEEP] = NO;
   if (!threat) { b[SK.FIGHT] = NO; b[SK.FLEE] = NO; }
@@ -638,6 +639,7 @@ function breakFront(s, fx, fy, fz) {
   if (t === T.AIR || t === T.WATER) { ty = fy - 1; t = get(fx, ty, fz); }
   if (t === T.AIR || t === T.WATER || t === T.FIXED || !inside(tx, ty, tz)) return;
   if (isProt(tx, ty, tz)) { s.th = "Это построил Вождь. Трогать нельзя."; if (s.task) s.task.done = true; return; }
+  if (isBuilt(tx, ty, tz)) { s.th = "Это чей-то дом. Ломать нельзя."; if (s.task) s.task.done = true; return; }
   const i = I(tx, ty, tz);
   const tool = s.inv.iron_sword ? 1 : s.inv.stone_tool ? 2 : 0;
   let need = HARD[t] || 3;
@@ -700,6 +702,7 @@ function placeFront(s, fx, fy, fz, souls) {
   else if (get(fx, fy + 1, fz) === T.AIR && !occupied(fx, fy + 1, fz)) ty = fy + 1;
   if (ty === null || !inside(fx, ty, fz)) return;
   if (t === T.TORCH && !solid(get(fx, ty - 1, fz))) return;
+  if (BUILD_ITEMS.includes(it)) { if (!blockPlaceOk(fx, ty, fz)) return; Z.placed.set(protKey(fx, ty, fz), t); }
   s.take(it); set(fx, ty, fz, t);
   s.stats.placed++;
   if (t === T.TORCH) first("torch", `${s.name} поставил факел — свет во тьме.`);
@@ -968,7 +971,7 @@ function bornOne(s, p, ge, byId) {
     if (ge.sick) first("sickborn", `${c.name} родился с наследственной болезнью — её передали оба родителя.`);
     c.hunger = 0.2;
     const pd = (s.bestQ ?? -1) >= ((other.bestQ ?? -1)) ? s.bestDesign : other.bestDesign;
-    if (pd) { c.bestDesign = pd.map((q) => q.slice()); c.bestQ = -1; }
+    if (isDesign(pd)) { c.bestDesign = cloneDesign(pd); c.bestQ = -1; }
     s.kids.push(c.id); s.kin.push(c.id); s.stats.kids++;
     if (byId.get(p.other)) { other.kids.push(c.id); other.kin.push(c.id); other.stats.kids++; }
     c.kin.push(...s.kin.filter((k) => k !== c.id).slice(-6));
@@ -1155,49 +1158,176 @@ function nearestCell(s, test, R = 20) {
 const exposedCell = (x, y, z) => ADJ.some(([dx, dz]) => !solid(get(x + dx, y, z + dz)) || !solid(get(x + dx, y - 1, z + dz)));
 
 // ---------------------------------------------------------------------
-//  Строительство без чертежей. Базовое знание тела: можно ставить блоки вокруг себя
-//  и чувствовать, укрыт ли ты (крыша над головой, стены вокруг).
-//  План постройки каждый придумывает сам: сначала — случайная куча блоков,
-//  потом — пробы и ошибки. Лучший план помнят и передают детям.
+//  Строительство без чертежей. Готовых зданий в мире людей нет: у каждой души
+//  есть «замысел» — набор чисел (ширина, глубина, высота, порядок материалов,
+//  сторона входа, вид крыши, число окон). Замысел случаен, передаётся детям и
+//  мутирует; хорош он или плох, показывает только опыт: насколько в доме укрыто,
+//  просторно, ровно, прочно и сколько блоков он съел.
+//  Базовое знание (законы мира, а не чертёж): блок не висит в воздухе, стены растут
+//  из земли, крыша лежит на стенах, человеку нужен вход и два блока высоты над головой,
+//  строить надо на ровном свободном месте, а не среди деревьев и чужих построек,
+//  обработанные материалы (доски, камень) прочнее сырых (бревно, земля, песок).
 // ---------------------------------------------------------------------
 const RAND = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const MAT_KNOWLEDGE = ["planks", "stone", "wood", "dirt", "sand"]; // от прочного к сырому; опыт тасует
+const MAT_QUALITY = { [T.PLANKS]: 1, [T.COBBLE]: 1, [T.GLASS]: 1, [T.DOOR]: 1, [T.LOG]: 0.5, [T.GROUND]: 0.4, [T.SAND]: 0.25 };
+const BUILD_ITEMS = ["planks", "stone", "dirt", "wood", "sand"];
+const ITEM_CELL = { planks: T.PLANKS, stone: T.COBBLE, dirt: T.GROUND, wood: T.LOG, sand: T.SAND };
+const ROOF_STEPS = 2;
+export const isDesign = (d) => !!d && !Array.isArray(d) && typeof d.w === "number";
+export const cloneDesign = (d) => (isDesign(d) ? { ...d, mat: d.mat.slice() } : null);
 export function randomDesign() {
-  const n = RAND(4, 14), cells = [];
-  for (let i = 0; i < n; i++) {
-    const c = [RAND(-2, 2), RAND(0, 3), RAND(-2, 2)];
-    if (c[0] === 0 && c[2] === 0 && c[1] < 2) continue; // в своей клетке стоять самому
-    if (!cells.some((q) => q[0] === c[0] && q[1] === c[1] && q[2] === c[2])) cells.push(c);
-  }
-  return cells;
+  const mat = MAT_KNOWLEDGE.slice();
+  for (let i = 0; i < 3; i++) if (Math.random() < 0.5) { const a = RAND(0, 4), b = RAND(0, 4); [mat[a], mat[b]] = [mat[b], mat[a]]; }
+  return { w: RAND(3, 5), d: RAND(3, 5), h: RAND(2, 4), mat, door: RAND(0, 3), roof: [0, 1, 1, 2][RAND(0, 3)], win: RAND(0, 2) };
 }
-export function mutateDesign(d) {
-  const cells = d.map((c) => c.slice());
-  const adds = RAND(1, 4);
-  for (let i = 0; i < adds; i++) {
-    // чаще — рядом с уже задуманным (люди достраивают), иногда — где угодно
-    const base = cells.length && Math.random() < 0.7 ? cells[Math.floor(Math.random() * cells.length)] : [0, 0, 0];
-    const c = [Math.max(-3, Math.min(3, base[0] + RAND(-1, 1))), Math.max(0, Math.min(4, base[1] + RAND(-1, 1))), Math.max(-3, Math.min(3, base[2] + RAND(-1, 1)))];
-    if (c[0] === 0 && c[2] === 0 && c[1] < 2) continue;
-    if (!cells.some((q) => q[0] === c[0] && q[1] === c[1] && q[2] === c[2])) cells.push(c);
+export function mutateDesign(src) {
+  if (!isDesign(src)) return randomDesign();
+  const d = cloneDesign(src);
+  for (let n = RAND(1, 2); n > 0; n--) {
+    switch (RAND(0, 7)) {
+      case 0: d.w = Math.max(3, Math.min(6, d.w + (Math.random() < 0.5 ? -1 : 1))); break;
+      case 1: d.d = Math.max(3, Math.min(6, d.d + (Math.random() < 0.5 ? -1 : 1))); break;
+      case 2: d.h = Math.max(2, Math.min(4, d.h + (Math.random() < 0.5 ? -1 : 1))); break;
+      case 3: { const a = RAND(0, 4), b = RAND(0, 4); [d.mat[a], d.mat[b]] = [d.mat[b], d.mat[a]]; break; }
+      case 4: d.door = RAND(0, 3); break;
+      case 5: d.roof = Math.random() < 0.85 ? (d.roof ? 3 - d.roof : 1) : 0; break; // плоская <-> ступенчатая, редко без крыши
+      case 6: d.win = Math.max(0, Math.min(3, d.win + (Math.random() < 0.5 ? -1 : 1))); break;
+      default: { const b = Math.random() < 0.5; d.w = Math.max(3, Math.min(6, d.w + (b ? 1 : -1))); d.d = Math.max(3, Math.min(6, d.d + (b ? 1 : -1))); }
+    }
   }
-  if (cells.length > 6 && Math.random() < 0.4) cells.splice(Math.floor(Math.random() * cells.length), 1);
-  return cells.slice(0, 60);
+  return d;
 }
-// насколько здесь укрыто: крыша над головой и стены вокруг (0..1)
+// насколько здесь укрыто: крыша над головой и стены вокруг (0..1). Стену «чувствуешь» рукой на расстоянии до 3 блоков.
 export function shelterQ(x, y, z) {
   let roof = 0;
   for (let dy = 2; dy <= 4; dy++) if (solid(get(x, y + dy, z))) { roof = 1; break; }
   let walls = 0;
-  for (const [dx, dz] of ADJ) if (solid(get(x + dx, y, z + dz)) || solid(get(x + dx, y + 1, z + dz))) walls++;
+  for (const [dx, dz] of ADJ) for (let k = 1; k <= 3; k++) if (solidFor(get(x + dx * k, y, z + dz * k)) || solidFor(get(x + dx * k, y + 1, z + dz * k))) { walls++; break; }
   return 0.4 * roof + 0.15 * walls;
 }
-const BUILD_ITEMS = ["planks", "stone", "dirt", "wood", "sand"];
 export function buildMaterials(s) { return BUILD_ITEMS.reduce((a, k) => a + (s.inv[k] || 0), 0); }
 function placeCell(s, x, y, z, t) {
   if (!inside(x, y, z) || get(x, y, z) !== T.AIR) return false;
   set(x, y, z, t); s.stats.placed++;
+  Z.placed.set(protKey(x, y, z), t); Z.houses.add(protKey(x, y, z));
   return true;
 }
+// Карта растёт и сдвигает начало координат — адреса домов (и недостроенные планы) пересчитываем один раз
+let homeOrigin = null;
+function syncHomes() {
+  if (!Z.origin) return;
+  if (homeOrigin && (homeOrigin.x !== Z.origin.x || homeOrigin.z !== Z.origin.z)) {
+    const dx = homeOrigin.x - Z.origin.x, dz = homeOrigin.z - Z.origin.z;
+    for (const h of new Set([...M.souls.values()].map((q) => q.home).filter(Boolean))) { h[0] += dx; h[2] += dz; }
+    for (const q of M.souls.values()) if (q.task && q.task.plan) q.task.done = true;
+  }
+  homeOrigin = { x: Z.origin.x, z: Z.origin.z };
+}
+// блок, поставленный душой (а не природой)
+const isBuilt = (x, y, z) => { const k = protKey(x, y, z); return Z.houses.has(k) && Z.placed.get(k) === get(x, y, z); };
+// базовое знание: блок не висит в воздухе и не лепится к деревьям и чужим постройкам
+function blockPlaceOk(x, y, z) {
+  const b = get(x, y - 1, z);
+  if (!solid(b) || b === T.LEAVES || b === T.LOG && !isBuilt(x, y - 1, z)) return false;
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) {
+    const t = get(x + dx, y + dy, z + dz);
+    if ((t === T.LEAVES || t === T.LOG) && !isBuilt(x + dx, y + dy, z + dz)) return false;
+    if (isProt(x + dx, y + dy, z + dz) || isBuilt(x + dx, y + dy, z + dz)) return false;
+  }
+  return true;
+}
+// Клетки постройки по замыслу: x0,z0 — угол, cy — уровень пола. role: w стена, r крыша, d вход, n окно
+function designCells(d, x0, z0, cy) {
+  const { w, d: dd, h } = d, out = [];
+  const dir = [[w - 1, Math.floor((dd - 1) / 2)], [0, Math.floor((dd - 1) / 2)], [Math.floor((w - 1) / 2), dd - 1], [Math.floor((w - 1) / 2), 0]];
+  const door = dir[d.door & 3];
+  const wins = [];
+  for (let k = 1; k <= d.win; k++) wins.push(dir[(d.door + k) & 3].join());
+  for (let y = 0; y < h; y++) for (let i = 0; i < w; i++) for (let j = 0; j < dd; j++) {
+    if (i > 0 && i < w - 1 && j > 0 && j < dd - 1) continue; // внутри пусто
+    const isDoor = i === door[0] && j === door[1];
+    if (isDoor && y === 0) out.push({ x: x0 + i, y: cy, z: z0 + j, r: "d" });
+    else if (isDoor && y === 1) continue; // проём в два блока
+    else if (y === 1 && wins.includes(i + "," + j)) out.push({ x: x0 + i, y: cy + 1, z: z0 + j, r: "n" });
+    else out.push({ x: x0 + i, y: cy + y, z: z0 + j, r: "w" });
+  }
+  if (d.roof) for (let layer = 0; layer < (d.roof === 2 ? ROOF_STEPS : 1); layer++) {
+    for (let i = layer; i < w - layer; i++) for (let j = layer; j < dd - layer; j++)
+      out.push({ x: x0 + i, y: cy + h + layer, z: z0 + j, r: "r", k: Math.min(i, j, w - 1 - i, dd - 1 - j) });
+  }
+  // снизу вверх, крыша от краёв к середине: каждый блок ложится на уже стоящий
+  return out.sort((a, b) => a.y - b.y || (a.k ?? 0) - (b.k ?? 0));
+}
+const SITE_GROUND = new Set([T.GROUND, T.STONE, T.SAND, T.GRAVEL]);
+// ровное свободное место для постройки w x dd x h: вокруг на 2 клетки только воздух (ни деревьев, ни чужих построек, ни Вождя)
+function siteOk(x0, z0, w, dd, h, cy) {
+  for (let x = x0 - 2; x < x0 + w + 2; x++) for (let z = z0 - 2; z < z0 + dd + 2; z++) {
+    if (x < 1 || z < 1 || x >= W - 1 || z >= D - 1) return false;
+    const near = x >= x0 - 1 && x < x0 + w + 1 && z >= z0 - 1 && z < z0 + dd + 1;
+    const sy = surfaceY(x, z), g = get(x, sy - 1, z);
+    if (near ? (sy !== cy || !SITE_GROUND.has(g)) : (Math.abs(sy - cy) > 2 || g === T.WATER || g === T.LAVA)) return false;
+    if (near && isProt(x, cy - 1, z)) return false;
+    for (let y = cy; y <= cy + h + 2; y++) if (get(x, y, z) !== T.AIR || isProt(x, y, z)) return false;
+  }
+  return true;
+}
+function homeAnchor(s) {
+  if (s.home) return s.home;
+  const sp = s.spouse != null ? M.souls.get(s.spouse) : null;
+  if (sp && sp.home) return sp.home;
+  let best = null, bd = 1e9;
+  for (const id of [...(s.par || []), ...(s.kin || [])]) {
+    const o = M.souls.get(id);
+    if (o && o.home) { const dd = Math.abs(o.home[0] - s.x) + Math.abs(o.home[2] - s.z); if (dd < bd) { bd = dd; best = o.home; } }
+  }
+  return best || [s.x, s.y, s.z];
+}
+// ищем площадку поближе к семье (и к себе)
+function findSite(s, d) {
+  const [ax, , az] = homeAnchor(s);
+  const hx = Math.floor((d.w - 1) / 2), hz = Math.floor((d.d - 1) / 2);
+  let best = null, bs = 1e9;
+  for (let R = 0; R <= 22; R++) for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
+    if (Math.max(Math.abs(dx), Math.abs(dz)) !== R) continue;
+    const x0 = ax + dx - hx, z0 = az + dz - hz;
+    const sc = Math.abs(dx) + Math.abs(dz) + 0.3 * (Math.abs(x0 + hx - s.x) + Math.abs(z0 + hz - s.z));
+    if (sc >= bs) continue;
+    if (x0 < 1 || z0 < 1 || x0 + d.w >= W - 1 || z0 + d.d >= D - 1) continue;
+    const cy = surfaceY(x0 + hx, z0 + hz);
+    if (Math.abs(cy - s.y) > 6 || !siteOk(x0, z0, d.w, d.d, d.h, cy)) continue;
+    best = { x0, z0, cy }; bs = sc;
+  }
+  return best;
+}
+// оценка готового дома опытом: укрытие, замкнутость, простор, прочность, аккуратность, материал, цена
+function evalHouse(P) {
+  const d = P.d, cells = P.cells, [cx, cy, cz] = P.center;
+  let placed = 0, supOk = 0, wallTot = 0, wallOk = 0, roofTot = 0, roofOk = 0, matQ = 0, rawMat = {}, wallN = 0;
+  for (const c of cells) {
+    const t = get(c.x, c.y, c.z), has = solidFor(t);
+    if (c.r === "r" && c.k === 0 && c.y === P.cy + d.h) { roofTot++; if (has) roofOk++; }
+    if (c.r === "w" && c.y === P.cy) { wallTot++; if (has) wallOk++; }
+    if (!has) continue;
+    placed++; matQ += MAT_QUALITY[t] ?? 0.3;
+    if (c.r === "w") { rawMat[t] = (rawMat[t] || 0) + 1; wallN++; }
+    if (solid(get(c.x, c.y - 1, c.z)) || ADJ.some(([dx, dz]) => solid(get(c.x + dx, c.y, c.z + dz)) && get(c.x + dx, c.y, c.z + dz) !== T.LEAVES)) supOk++;
+  }
+  let roofFull = 0;
+  if (d.roof) { let n = 0; for (let i = 0; i < d.w; i++) for (let j = 0; j < d.d; j++) if (solid(get(P.x0 + i, P.cy + d.h, P.z0 + j))) n++; roofFull = n / (d.w * d.d); }
+  let free = 0;
+  for (let i = 1; i < d.w - 1; i++) for (let j = 1; j < d.d - 1; j++) for (let y = 0; y < d.h; y++) if (!solid(get(P.x0 + i, P.cy + y, P.z0 + j))) free++;
+  const doorway = !solid(get(P.door[0], P.cy, P.door[1])) || get(P.door[0], P.cy, P.door[1]) === T.DOOR;
+  const headroom = d.h >= 2 && !solid(get(cx, cy, cz)) && !solid(get(cx, cy + 1, cz));
+  const uni = wallN ? Math.max(...Object.values(rawMat)) / wallN : 0;
+  const neat = 0.5 * (1 - Math.abs(d.w - d.d) / Math.max(d.w, d.d)) + 0.5 * uni;
+  const S = shelterQ(cx, cy, cz);
+  const q = 0.30 * S + 0.15 * (0.5 * (wallTot ? wallOk / wallTot : 0) + 0.5 * roofFull) + 0.12 * Math.min(1, free / 12) +
+    0.08 * (placed ? supOk / placed : 0) + 0.08 * neat + 0.15 * (placed ? matQ / placed : 0) +
+    0.05 * (d.win > 0 && d.roof ? 1 : 0) + 0.07 * (doorway ? 1 : 0) - 0.12 * Math.min(1, placed / 80);
+  return headroom ? Math.max(0, q) : 0;
+}
+
 // изготовить именно этот рецепт
 function craftRecipe(s, r) {
   const ins = { ...r.in };
@@ -1323,7 +1453,7 @@ function runSkill(s, task, souls, byId) {
       const want = task.k === SK.CHOP ? (t) => t === T.LOG : (t) => t === T.STONE || t === T.COBBLE || (s.inv.stone_tool && (t === T.COAL || t === T.IRON));
       if (!task.goal || !want(get(...task.goal))) {
         if ((task.got || 0) >= 4) { task.done = true; return; }
-        task.goal = nearestCell(s, (t, x, y, z) => want(t) && !isProt(x, y, z) && y >= s.y - 1 && y <= s.y + 1 && exposedCell(x, y, z), 18);
+        task.goal = nearestCell(s, (t, x, y, z) => want(t) && !isProt(x, y, z) && !isBuilt(x, y, z) && y >= s.y - 1 && y <= s.y + 1 && exposedCell(x, y, z), 18);
         task.path = null;
         if (!task.goal) { task.done = true; task.fail = true; return; }
       }
@@ -1344,40 +1474,53 @@ function runSkill(s, task, souls, byId) {
       return;
     }
     case SK.BUILD: {
-      // место: свой дом (достраивать) или где стоишь сейчас
-      if (!task.site) {
-        task.site = s.home ? s.home.slice() : standable(s.x, s.y, s.z) ? [s.x, s.y, s.z] : null;
-        if (!task.site) { task.done = true; task.fail = true; return; }
-        // план: если старый план уже построен и оказался плох — придумать новый (изменить лучший)
-        if (!s.design || (s.home && task.site[0] === s.home[0] && s.design.every(([dx, dy, dz]) => get(task.site[0] + dx, task.site[1] + dy, task.site[2] + dz) !== T.AIR)))
-          s.design = s.bestDesign ? mutateDesign(s.bestDesign) : randomDesign();
+      // 1. замысел (свой лучший с вариацией или случайный) и ровное свободное место для него
+      if (!task.plan) {
+        if (!s.design || !s.designPending) s.design = s.bestDesign && Math.random() < 0.9 ? mutateDesign(s.bestDesign) : randomDesign();
+        if (!isDesign(s.design)) s.design = randomDesign();
+        s.designPending = true;
+        const d = s.design;
+        const site = findSite(s, d);
+        if (!site) { s.buildFailY = M.year; s.designPending = false; task.done = true; task.fail = true; return; }
+        const hx = Math.floor((d.w - 1) / 2), hz = Math.floor((d.d - 1) / 2);
+        const cells = designCells(d, site.x0, site.z0, site.cy);
+        const dc = cells.find((c) => c.r === "d");
+        task.plan = { d, cells, x0: site.x0, z0: site.z0, cy: site.cy, center: [site.x0 + hx, site.cy, site.z0 + hz], door: [dc.x, dc.z], skip: new Set() };
       }
-      const [cx, cy, cz] = task.site;
-      if (!(s.x === cx && s.z === cz && Math.abs(s.y - cy) <= 1)) { if (!goTo(s, task, (x, y, z) => x === cx && y === cy && z === cz, 14)) return; }
-      const cell = s.design.find(([dx, dy, dz]) => get(cx + dx, cy + dy, cz + dz) === T.AIR && Math.abs(dx) + Math.abs(dz) + Math.abs(dy - 1) <= 4);
+      const P = task.plan, [cx, cy, cz] = P.center;
+      if (!(s.x === cx && s.z === cz && Math.abs(s.y - cy) <= 1)) { if (!goTo(s, task, (x, y, z) => x === cx && z === cz && Math.abs(y - cy) <= 1, 34)) { if (task.fail) { s.buildFailY = M.year; s.designPending = false; } return; } }
+      // 2. следующий блок снизу вверх; вход — дверью, окно — стеклом, если они есть, иначе остаётся проём
+      const cell = P.cells.find((c) => !P.skip.has(c) && get(c.x, c.y, c.z) === T.AIR && (c.r === "d" ? s.inv.door > 0 : c.r === "n" ? s.inv.glass > 0 : true));
       if (!cell) {
-        // построено — оценить на себе: насколько укрыто
-        const q = shelterQ(cx, cy, cz);
-        s.home = [cx, cy, cz]; s.homeQ = q;
-        if (s.spouse != null) { const sp = M.souls.get(s.spouse); if (sp && (!sp.home || (sp.homeQ ?? 0) < q)) { sp.home = s.home; sp.homeQ = q; } }
-        if (q > (s.bestQ ?? -1)) { s.bestQ = q; s.bestDesign = s.design.map((c) => c.slice()); s.rAcc += 1 + 2 * q * (0.3 + s.ge.fear); s.remember(q >= 0.8 ? "Я построил настоящее укрытие." : "Мой дом стал чуть лучше."); }
+        // построено — оценить опытом
+        const q = evalHouse(P), sq = shelterQ(cx, cy, cz);
+        if (!s.home || sq >= (s.homeQ ?? 0) || get(s.home[0], s.home[1], s.home[2]) !== T.AIR) {
+          s.home = [cx, cy, cz]; s.homeQ = sq;
+          if (s.spouse != null) { const sp = M.souls.get(s.spouse); if (sp && (!sp.home || (sp.homeQ ?? 0) < sq)) { sp.home = s.home; sp.homeQ = sq; } }
+        }
+        s.designPending = false; s.lastHouseQ = q;
+        if (q > (s.bestQ ?? -1)) { s.bestQ = q; s.bestDesign = cloneDesign(P.d); s.rAcc += 1 + 2 * q * (0.3 + s.ge.fear); s.remember(q >= 0.75 ? "Я построил настоящее укрытие." : "Мой дом стал чуть лучше."); }
         else s.rAcc -= 0.3;
-        if (q >= 0.8) first("house", `${s.name} построил укрытие со стенами и крышей — по своему замыслу.`);
+        if (q >= 0.75) first("house", `${s.name} построил дом со стенами, входом и крышей — по своему замыслу.`);
         else if (s.stats.placed > 5) first("hut", `${s.name} впервые сложил что-то вроде жилища.`);
         task.done = true; return;
       }
-      const item = BUILD_ITEMS.find((k) => s.inv[k]);
+      const wantT = cell.r === "d" ? T.DOOR : cell.r === "n" ? T.GLASS : null;
+      if (wantT) { const it = cell.r === "d" ? "door" : "glass"; if (placeCell(s, cell.x, cell.y, cell.z, wantT)) s.take(it); else P.skip.add(cell); return; }
+      const item = P.d.mat.find((k) => s.inv[k] && !(cell.r === "r" && k === "sand")) || BUILD_ITEMS.find((k) => s.inv[k] && !(cell.r === "r" && k === "sand"));
       if (!item) {
-        // нечем строить — копать землю рядом
-        for (const [dx, dz] of [[0, -3], [3, 0], [0, 3], [-3, 0], [3, 3], [-3, -3]]) {
-          const gx = cx + dx, gz = cz + dz, gy = cy - 1;
-          if (get(gx, gy, gz) === T.GROUND && get(gx, gy + 1, gz) === T.AIR) { set(gx, gy, gz, T.AIR); s.give("dirt"); s.fatigue = Math.min(1, s.fatigue + 0.004); return; }
+        // нечем строить — копать землю неподалёку от дома
+        for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0], [1, 1], [-1, -1], [1, -1], [-1, 1]]) for (const k of [3, 4]) {
+          const gx = cx + dx * (Math.max(P.d.w, P.d.d) + k - 1), gz = cz + dz * (Math.max(P.d.w, P.d.d) + k - 1), gy = cy - 1;
+          if (get(gx, gy, gz) === T.GROUND && get(gx, gy + 1, gz) === T.AIR && !isProt(gx, gy, gz) && get(gx, gy - 1, gz) !== T.AIR) { set(gx, gy, gz, T.AIR); s.give("dirt"); s.fatigue = Math.min(1, s.fatigue + 0.004); return; }
         }
-        task.done = true; task.fail = true; return;
+        task.done = true; task.fail = true; s.designPending = false; s.buildFailY = M.year;
+        // что успели — оценим: недостроенное тоже опыт
+        if (P.cells.some((c) => solidFor(get(c.x, c.y, c.z)))) { const q = evalHouse(P); if (q > (s.bestQ ?? -1)) { s.bestQ = q; s.bestDesign = cloneDesign(P.d); } }
+        return;
       }
-      const t = { planks: T.PLANKS, stone: T.COBBLE, dirt: T.GROUND, wood: T.LOG, sand: T.SAND }[item];
-      if (placeCell(s, cx + cell[0], cy + cell[1], cz + cell[2], t)) s.take(item);
-      else s.design = s.design.filter((c) => c !== cell); // туда не поставить — убрать из замысла
+      if (placeCell(s, cell.x, cell.y, cell.z, ITEM_CELL[item])) s.take(item);
+      else P.skip.add(cell);
       return;
     }
     case SK.SLEEP: {
