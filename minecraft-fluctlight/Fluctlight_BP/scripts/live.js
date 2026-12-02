@@ -334,6 +334,8 @@ function renderTick(stepFrac) {
     if (!s || !r.e.isValid) continue;
     const to = toWorld(s.x, s.y, s.z);
     if (get(s.x, s.y, s.z) === T.WATER) to.y -= 0.55; // в воде — плывёт, по грудь в воде
+    // малыш на руках у матери — рядом с ней, а не внутри неё
+    if (s.age < 4 && [...M.souls.values()].some((o) => o !== s && o.x === s.x && o.z === s.z && o.age >= 4)) { const k = (s.id % 2 ? 1 : -1) * 0.55; if (s.dir % 2) to.z += k; else to.x += k; }
     if (s.pose === 2 && s.poseAt) { to.x = s.poseAt.x; to.y = s.poseAt.y; to.z = s.poseAt.z; } // лежит на настоящей кровати
     if (to.x !== r.to.x || to.y !== r.to.y || to.z !== r.to.z) { r.from = curPos(r); r.to = to; r.k = 0; }
     r.k = Math.min(1, r.k + stepFrac);

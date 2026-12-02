@@ -130,7 +130,7 @@ function affection(p, s, act) {
   const what = { hug: "обнял тебя", kiss: "поцеловал тебя", love: "сказал тебе: «Я люблю тебя»" }[act];
   s.rAcc += 0.5 * (s.ge.att ?? 0.5) + 0.3 * (s.ge.lib ?? 0.5);
   s.mood = Math.min(1, s.mood + 0.05);
-  if (s.wife && M.flags.netSeen) { askWife(`(${M.god?.name || "Вождь"} ${what}.)`); return; }
+  if (s.wife) { speakWife(`(${M.god?.name || "Вождь"} ${what}.)`, () => ({ say: pick(LOVE[act]) })); return; }
   if (!s.wife) bump(s, GOD_ID, { l: act === "love" ? 5 : 3, f: 1 });
   const line = s.wife ? pick(LOVE[act]) : pick(rel(s, GOD_ID).l >= 50 ? LOVE[act] : ["Ой... это неожиданно.", "Ты чего?..", "Я не знаю, что сказать..."]);
   s.th = line;
@@ -160,7 +160,7 @@ system.runInterval(() => {
 // Без ИИ жена говорит сама — тёплыми фразами о том, что чувствует
 system.runInterval(() => {
   const w = wifeSoul();
-  if (!w || M.flags.netSeen || Math.random() > 0.35 || system.currentTick - lastWifeSay < 1200) return; // не встревать, пока разговариваете
+  if (!w || aiUsable() || Math.random() > 0.35 || system.currentTick - lastWifeSay < 1200) return; // не встревать, пока разговариваете
   const p = world.getAllPlayers()[0];
   if (!p) return;
   const g = toGrid(p.location);
@@ -185,6 +185,23 @@ let autoChecked = false;
 system.runInterval(() => { if (!autoChecked && Z.ready && world.getAllPlayers().length) { autoChecked = true; system.runTimeout(() => checkAI(null), 200); } }, 100);
 
 // На своём сервере — спросить разум жены (пакет «Разум жены (сервер)»). Без него ничего не происходит.
+// ИИ используется, только пока он действительно отвечает. Не ответил дважды — жена говорит сама,
+// а ИИ пробуем снова через 5 минут. Каждый запрос к ИИ имеет запасной ответ: нет ответа за 7 с — говорит сама.
+let netFails = 0, netFailAt = -99999, askSeq = 0, pendingAsk = 0, netWarned = false;
+const aiUsable = () => M.flags.netSeen && (netFails < 2 || system.currentTick - netFailAt > 6000);
+function speakWife(heard, local) {
+  if (aiUsable() && askWife(heard)) {
+    const id = ++askSeq; pendingAsk = id;
+    system.runTimeout(() => {
+      if (pendingAsk !== id) return; // ИИ успел
+      pendingAsk = 0; netFails++; netFailAt = system.currentTick;
+      if (netFails >= 2 && !netWarned) { netWarned = true; world.sendMessage("§7[Разум жены] ИИ не отвечает — она говорит сама. Проверка: Кристалл → Настройки → «Проверить разум жены»."); }
+      const l = local(); if (l) wifeAct(JSON.stringify(l));
+    }, 140);
+    return;
+  }
+  const l = local(); if (l) system.runTimeout(() => wifeAct(JSON.stringify(l)), 20);
+}
 function askWife(heard) {
   const w = wifeSoul();
   if (!w) return false;
@@ -195,7 +212,7 @@ function askWife(heard) {
 }
 system.runInterval(() => {
   const w = wifeSoul();
-  if (!w || !M.flags.netSeen || Math.random() > 0.3) return;
+  if (!w || !aiUsable() || Math.random() > 0.3) return;
   if (wifeCtx(w).near <= 8) askWife("(Муж рядом и молчит. Скажи ему что-нибудь, если хочется, — о том, что чувствуешь или видишь. Если не хочется — say пустая строка.)");
 }, 2400);
 // ---------------------------------------------------------------------
@@ -259,7 +276,7 @@ function wifeAct(msg) {
   let d;
   try { d = JSON.parse(msg); } catch { d = { say: msg }; }
   if (!d || typeof d !== "object") d = { say: d == null ? "" : String(d) };
-  if (d.src === "net") M.flags.netSeen = true;
+  if (d.src === "net") { M.flags.netSeen = true; pendingAsk = 0; netFails = 0; netWarned = false; }
   if (d.say && !(d.src !== "net" && String(d.say) === lastLine && system.currentTick - lastWifeSay < 200)) {
     const text = String(d.say).slice(0, 300);
     lastLine = text; lastWifeSay = system.currentTick;
@@ -335,8 +352,6 @@ function godSpeaks(p, text) {
     n++;
   }
   system.run(() => { try { p.onScreenDisplay.setActionBar(n ? `§6Тебя услышали: ${n}` : "§7Рядом никого нет"); } catch { } });
-  if (M.flags.netSeen) { askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`); return; }
-  // без ИИ жена отвечает сама
   const w = wifeSoul();
   if (!w) return;
   const near = Math.abs(g.x - w.x) + Math.abs(g.z - w.z);
@@ -349,8 +364,8 @@ function godSpeaks(p, text) {
   if (r.heal) w.mood = Math.min(1, w.mood + 0.1);
   if (typeof r.mood === "number") w.mood = Math.max(-1, Math.min(1, w.mood + r.mood));
   if (r.child && !w.preg) { w.wantChild = Z.step; if (near <= 3 && conceiveWithGod(w)) { w.wantChild = 0; chronicle(`${w.name}, жена Вождя, ждёт наследника.`, false); } }
-  system.runTimeout(() => wifeAct(JSON.stringify({ say: r.say, do: r.do, remember: r.remember })), 20);
-  askWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`); // если пакет ИИ есть, он включится
+  // с ИИ — его ответ; если ИИ молчит — её собственный
+  speakWife(`${M.god?.name || "Вождь"} говорит тебе: ${text}`, () => ({ say: r.say, do: r.do, remember: r.remember }));
 }
 let chatHooked = false;
 for (const ev of [world.afterEvents?.chatSend, world.beforeEvents?.chatSend]) {
@@ -387,7 +402,7 @@ async function talkMenu(p, s) {
     for (const o of TALK) tf.button(o.ru);
     const t = await tf.show(p).catch(() => null);
     if (!t || t.canceled) return;
-    if (s.wife && M.flags.netSeen) { askWife(`${M.god?.name || "Вождь"} говорит тебе: ${TALK[t.selection].ru}`); return; }
+    if (s.wife) { speakWife(`${M.god?.name || "Вождь"} говорит тебе: ${TALK[t.selection].ru}`, () => ({ say: talk(s, TALK[t.selection]) })); return; }
     const reply = talk(s, TALK[t.selection]);
     s.th = reply;
     world.sendMessage(`§e<${s.name}>§f ${reply}`);
