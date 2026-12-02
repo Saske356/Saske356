@@ -18,13 +18,67 @@ const CHIEF = () => v("chief_name", "Вождь");
 
 let mem = { history: [], facts: [] };
 try { mem = JSON.parse(world.getDynamicProperty("fln:mem") || "null") || mem; } catch { }
-const saveMem = () => { try { world.setDynamicProperty("fln:mem", JSON.stringify(mem).slice(0, 30000)); } catch { } };
+if (!Array.isArray(mem.history)) mem.history = [];
+if (!Array.isArray(mem.facts)) mem.facts = [];
+const HIST_MAX = 40; // 20 реплик с каждой стороны
+// Хранилище мира ограничено: ужимаем память, а не режем JSON посередине
+const saveMem = () => {
+  try {
+    const o = { history: mem.history.slice(-HIST_MAX), facts: mem.facts.slice(-50) };
+    let t = JSON.stringify(o);
+    while (t.length > 30000 && (o.history.length > 4 || o.facts.length > 5)) { if (o.history.length > 4) o.history.splice(0, 2); else o.facts.shift(); t = JSON.stringify(o); }
+    world.setDynamicProperty("fln:mem", t);
+  } catch { }
+};
+
+// Допустимые действия: контракт с основным аддоном (wifeAct)
+export const ACTIONS = ["none", "follow", "stay", "come", "bed", "sleep", "kiss", "hug", "look", "sit", "stand", "eat", "forage", "hunt", "build", "chop", "mine", "craft", "farm", "explore", "family", "flee", "fight", "free"];
+const normDo = (d) => { const x = String(d ?? "").toLowerCase().replace(/[^a-z]/g, ""); return ACTIONS.includes(x) ? x : "none"; };
+
+// Достаёт первый целый {...} из ответа модели: терпит ```json ограждения, лишний текст до и после, скобки внутри строк
+export function extractJson(text) {
+  const t = String(text ?? "").replace(/```(?:json)?/gi, "");
+  for (let i = t.indexOf("{"); i >= 0; i = t.indexOf("{", i + 1)) {
+    let depth = 0, inStr = false, esc = false;
+    for (let j = i; j < t.length; j++) {
+      const c = t[j];
+      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) {
+        try { const o = JSON.parse(t.slice(i, j + 1)); if (o && typeof o === "object" && !Array.isArray(o)) return o; } catch { }
+        break;
+      }
+    }
+  }
+  // JSON сломан (обрезан, лишние кавычки) — хотя бы вытащим поля руками
+  const g = (k) => { const m = t.match(new RegExp('"' + k + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)', "s")); return m ? m[1].replace(/\\n/g, " ").replace(/\\"/g, '"').replace(/\\\\/g, "\\") : null; };
+  const say = g("say");
+  if (say !== null) return { say, do: g("do") ?? "none", remember: g("remember") ?? "" };
+  return null;
+}
+// Приводит ответ к контракту: say — строка, do — из списка, remember — короткая строка
+export function normalize(o) {
+  return {
+    say: String(o?.say ?? "").replace(/\s+/g, " ").trim().slice(0, 300),
+    do: normDo(o?.do),
+    remember: String(o?.remember ?? "").replace(/\s+/g, " ").trim().slice(0, 80),
+  };
+}
 
 const TR = ["страх", "любопытство", "общительность", "сочувствие", "вспыльчивость", "привязанность", "страстность", "трудолюбие"];
 const TASK = ["ищет еду", "ест", "охотится", "рубит дерево", "добывает камень", "мастерит", "строит дом", "спит", "дерётся", "убегает", "идёт за мужем", "с детьми", "возится с полем", "ставит свет", "бродит по округе"];
-function parse(ctx) { const st = {}; for (const kv of ctx.split("|").slice(1)) { const i = kv.indexOf("="); st[kv.slice(0, i)] = kv.slice(i + 1); } return st; }
+const EV = { hug: "обнял тебя", kiss: "поцеловал тебя", love: "сказал, что любит тебя" };
+function parse(ctx) { const st = {}; for (const kv of ctx.split("|").slice(1)) { const i = kv.indexOf("="); if (i > 0) st[kv.slice(0, i)] = kv.slice(i + 1); } return st; }
 function describe(st) {
   const lv = (x, a) => a[+x] || a[0];
+  const hr = st.hr === undefined ? null : +st.hr;
+  const tod = hr === null ? "" : hr < 5 ? "глубокая ночь" : hr < 9 ? "утро" : hr < 17 ? "день" : hr < 21 ? "вечер" : "ночь";
+  const ord = { stay: "ты стоишь на месте и ждёшь, как он просил", follow: "ты идёшь за мужем, как он просил", sleep: "ты отдыхаешь, как он просил", family: "ты с детьми, как он просил" }[st.ord];
+  const ago = +st.ago || 0;
+  const when = (s) => (s < 60 ? Math.round(s) + " сек" : Math.round(s / 60) + " мин") + " назад";
+  const lastS = EV[st.last] ? `муж ${EV[st.last]} (${ago < 15 ? "только что" : when(ago)})` : "";
+  const evs = (st.ev && st.ev !== "-" ? st.ev.split(";") : []).map((x) => x.split(":")).filter((x) => EV[x[0]] && +x[1] > ago + 1).map((x) => `${EV[x[0]]} (${when(+x[1])})`);
   return [
     `тебе ${st.age} лет`,
     lv(st.hun, ["ты сыта", "немного хочется есть", "ты голодна", "ты очень голодна, сводит живот"]),
@@ -33,9 +87,12 @@ function describe(st) {
     +st.preg ? `ты беременна, ${st.preg}-й месяц` : "",
     +st.kids ? `детей: ${st.kids}` : "детей пока нет",
     +st.near <= 3 ? "муж совсем рядом" : +st.near <= 16 ? "муж неподалёку" : "мужа рядом нет",
-    +st.night ? "сейчас ночь, темно" : "сейчас день",
+    tod ? `сейчас ${tod}${/ночь/.test(tod) ? ", темно" : ""}` : +st.night ? "сейчас ночь, темно" : "сейчас день",
     +st.home ? "у вас есть жилище" : "своего жилища пока нет",
-    +st.task >= 0 ? `ты сейчас ${TASK[+st.task] || "занята своим"}` : "",
+    st.bed !== undefined ? (+st.bed >= 0 ? `кровать рядом (шагов: ${st.bed})` : "кровати поблизости нет") : "",
+    ord || (+st.task >= 0 ? `ты сейчас ${TASK[+st.task] || "занята своим"}` : ""),
+    lastS,
+    evs.length ? "перед этим муж " + evs.join(", ") : "",
   ].filter(Boolean).join("; ") + ".";
 }
 const traits = (st) => (st.tr || "55555555").split("").map((d, i) => `${TR[i]} ${d}`).join(", ");
@@ -59,34 +116,62 @@ system.runInterval(() => {
   checked = true;
   selfCheck((t) => world.sendMessage(t));
 }, 100);
-let busy = false;
+
+let busy = false, queued = null;
+const post = (messages, strict) => {
+  const req = new HttpRequest(BASE() + "/chat/completions");
+  req.method = HttpRequestMethod.Post;
+  const body = { model: MODEL(), messages, temperature: strict ? 0.6 : 0.85, max_tokens: 250 };
+  if (!strict) { body.frequency_penalty = 0.6; body.presence_penalty = 0.3; body.response_format = { type: "json_object" }; }
+  req.body = JSON.stringify(body);
+  req.headers = [new HttpHeader("Content-Type", "application/json"), new HttpHeader("Authorization", "Bearer " + KEY())];
+  req.timeout = 25;
+  return http.request(req);
+};
+// Один запрос к модели и разбор ответа; null — если ответ непригоден
+async function tryOnce(messages, strict) {
+  try {
+    const res = await post(messages, strict);
+    if (res.status !== 200) { console.warn("LLM " + res.status + ": " + String(res.body).slice(0, 200)); return null; }
+    const text = JSON.parse(res.body).choices?.[0]?.message?.content || "";
+    const j = extractJson(text);
+    if (j) return normalize(j);
+    console.warn("LLM ответ без JSON: " + String(text).slice(0, 120));
+    return null;
+  } catch (err) { console.warn("LLM запрос не удался: " + err); return null; }
+}
+async function think(q) {
+  const st = parse(q.ctx || "");
+  const sys = PROMPT.replaceAll("{name}", st.n || "жена").replaceAll("{chief}", CHIEF())
+    .replace("{traits}", () => traits(st)).replace("{state}", () => describe(st)).replace("{facts}", () => mem.facts.slice(-20).join("; ") || "пока ничего");
+  const heard = String(q.heard ?? "").slice(0, 400);
+  const messages = [{ role: "system", content: sys }, ...mem.history.slice(-HIST_MAX), { role: "user", content: heard }];
+  const t0 = Date.now();
+  let out = await tryOnce(messages, false);
+  if (!out) out = await tryOnce([...messages, { role: "system", content: 'Ответь одной строкой JSON: {"say": "...", "do": "none", "remember": ""}. Больше ничего.' }], true);
+  if (!out) return; // лучше промолчать, чем сказать бессмыслицу
+  mem.history.push({ role: "user", content: heard }, { role: "assistant", content: JSON.stringify({ say: out.say, do: out.do }) });
+  if (mem.history.length > HIST_MAX) mem.history.splice(0, mem.history.length - HIST_MAX);
+  if (out.remember) { mem.facts.push(out.remember.slice(0, 120)); if (mem.facts.length > 50) mem.facts.shift(); }
+  saveMem();
+  const payload = JSON.stringify({ say: out.say, do: out.do, remember: out.remember, src: "net" });
+  // «печатает»: ответ приходит не мгновенно (0.8–3 с), время ожидания модели засчитывается
+  const target = out.say ? Math.min(3000, Math.max(800, 400 + out.say.length * 30)) : 0;
+  const ticks = Math.max(0, Math.round((target - (Date.now() - t0)) / 50));
+  system.runTimeout(() => { try { world.getDimension("overworld").runCommand("scriptevent fl:wife " + payload); } catch (err) { console.warn("fl:wife " + err); } }, ticks);
+}
+async function drain(q) {
+  busy = true;
+  try { await think(q); } catch (e) { console.warn("Разум жены: " + e); }
+  busy = false;
+  if (queued) { const n = queued; queued = null; drain(n); }
+}
 system.afterEvents.scriptEventReceive.subscribe((e) => {
   if (e.id === "fl:ping") { system.run(() => { try { world.getDimension("overworld").runCommand("scriptevent fl:pong " + (KEY() ? "key" : "nokey")); } catch { } }); selfCheck((t) => world.sendMessage(t)); return; }
   if (e.id === "fl:reset") { mem = { history: [], facts: [] }; saveMem(); return; }
-  if (e.id !== "fl:ask" || busy) return;
+  if (e.id !== "fl:ask") return;
   let q; try { q = JSON.parse(e.message); } catch { return; }
   if (!KEY()) { world.sendMessage("§c[Разум жены] Нет ключа."); return; }
-  const st = parse(q.ctx || "");
-  const sys = PROMPT.replaceAll("{name}", st.n || "жена").replaceAll("{chief}", CHIEF())
-    .replace("{traits}", traits(st)).replace("{state}", describe(st)).replace("{facts}", mem.facts.slice(-20).join("; ") || "пока ничего");
-  const messages = [{ role: "system", content: sys }, ...mem.history.slice(-16), { role: "user", content: q.heard }];
-  const req = new HttpRequest(BASE() + "/chat/completions");
-  req.method = HttpRequestMethod.Post;
-  req.body = JSON.stringify({ model: MODEL(), messages, temperature: 0.9, max_tokens: 220 });
-  req.headers = [new HttpHeader("Content-Type", "application/json"), new HttpHeader("Authorization", "Bearer " + KEY())];
-  req.timeout = 25;
-  busy = true;
-  http.request(req).then((res) => {
-    busy = false;
-    if (res.status !== 200) { console.warn("LLM " + res.status + ": " + String(res.body).slice(0, 200)); return; }
-    const text = JSON.parse(res.body).choices?.[0]?.message?.content || "";
-    const m = text.match(/\{[\s\S]*\}/);
-    let out; try { out = JSON.parse(m ? m[0] : text); } catch { out = { say: text.replace(/[{}"]/g, "").trim(), do: "none" }; }
-    mem.history.push({ role: "user", content: q.heard }, { role: "assistant", content: JSON.stringify(out) });
-    if (mem.history.length > 40) mem.history.splice(0, mem.history.length - 40);
-    if (out.remember) { mem.facts.push(String(out.remember).slice(0, 120)); if (mem.facts.length > 50) mem.facts.shift(); }
-    saveMem();
-    const payload = JSON.stringify({ say: String(out.say || "").slice(0, 300), do: out.do || "none", remember: String(out.remember || "").slice(0, 80), src: "net" });
-    system.run(() => { try { world.getDimension("overworld").runCommand("scriptevent fl:wife " + payload); } catch (err) { console.warn("fl:wife " + err); } });
-  }).catch((err) => { busy = false; console.warn("LLM запрос не удался: " + err); });
+  if (busy) { queued = q; return; } // пока думает — не теряем последнюю фразу мужа
+  drain(q);
 });
