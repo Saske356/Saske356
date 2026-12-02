@@ -8,9 +8,9 @@ export function setSize(w, d) { W = w; D = d; }
 export const T = {
   AIR: 0, GROUND: 1, STONE: 2, LOG: 3, LEAVES: 4, WATER: 5, SAND: 6, COAL: 7, IRON: 8, PLANKS: 9, COBBLE: 10, TORCH: 11,
   CROP: 12, BUSH: 13, SAPLING: 14, FIXED: 15, FARMLAND: 16, GRAVEL: 17, FURNACE: 18, GLASS: 19, DOOR: 20, BED: 21, LECTERN: 22,
-  FIRE: 23, LAVA: 24,
+  FIRE: 23, LAVA: 24, FENCE: 25,
 };
-export const TN = ["воздух", "земля", "камень", "бревно", "листва", "вода", "песок", "уголь", "железо", "доски", "булыжник", "факел", "пшеница", "куст", "саженец", "?", "грядка", "гравий", "печь", "стекло", "дверь", "лежанка", "книга на подставке", "огонь", "лава"];
+export const TN = ["воздух", "земля", "камень", "бревно", "листва", "вода", "песок", "уголь", "железо", "доски", "булыжник", "факел", "пшеница", "куст", "саженец", "?", "грядка", "гравий", "печь", "стекло", "дверь", "лежанка", "книга на подставке", "огонь", "лава", "забор"];
 export const DAY = 240;             // шагов в сутках мира людей (смена дня и ночи в прыжке)
 export const YEAR = 2400;           // шагов в году жизни: при ×1 год = одни сутки Minecraft (20 минут)
 export const NIGHT_FROM = 150;
@@ -113,6 +113,9 @@ export function fromReal(id) {
   if (n === "furnace" || n === "lit_furnace") return T.FURNACE;
   if (n === "glass") return T.GLASS;
   if (n === "fence_gate" || n.endsWith("_fence_gate")) return T.DOOR;
+  if (/_door$/.test(n) && !n.includes("trapdoor")) return T.DOOR; // настоящие двери проходимы: душа открывает их (live.js)
+  // заборы, стены, решётки и стёкла-панели — непроходимы и не перепрыгиваются (высота 1.5)
+  if (/(_fence|^fence|_wall|^iron_bars|^chain|_pane$|^glass_pane|^nether_brick_fence)$/.test(n) && !n.endsWith("_fence_gate")) return T.FENCE;
   if (n === "hay_block") return T.BED;
   if (n === "lectern") return T.LECTERN;
   if (/^(grass_block|dirt|coarse_dirt|podzol|mycelium|rooted_dirt|mud|clay|moss_block|snow|dirt_with_roots|grass_path)$/.test(n)) return T.GROUND;

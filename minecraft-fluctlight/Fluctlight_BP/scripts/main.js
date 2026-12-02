@@ -36,6 +36,20 @@ hooks.onUtter = (s, utt) => {
   world.sendMessage(`§e${s.name}${to ? `§7 → ${to.name}` : ""}§f: ${t}`);
 };
 
+// Встреча двух людей: сердечки над головой и (не чаще раза в ~20 с, только рядом с игроком) строка в чат
+let lastSocial = -1e9;
+hooks.onSocial = (s, o, line, L) => {
+  if (RT.jump) return;
+  const r = RT.ents.get(s.id);
+  if (!r) return;
+  try {
+    if (L && L.heart) for (let i = 0; i < 5; i++) world.getDimension("overworld").spawnParticle("minecraft:heart_particle", { x: r.e.location.x + (Math.random() - 0.5) * 0.8, y: r.e.location.y + 1.9 + Math.random() * 0.4, z: r.e.location.z + (Math.random() - 0.5) * 0.8 });
+  } catch { }
+  if (!Store.UI.chatSpeech || RT.tick - lastSocial < 400) return;
+  if (!world.getAllPlayers().some((p) => dist(p.location, r.e.location) < 16)) return;
+  lastSocial = RT.tick;
+  world.sendMessage(`§e${s.name} §7→ §e${o.name}§f: ${line}`);
+};
 // Душа ударила Бога (игрока)
 hooks.wanderers = wanderers;
 hooks.onWarn = (text) => { if (!RT.jump) world.sendMessage(text); };

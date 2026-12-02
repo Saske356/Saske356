@@ -209,7 +209,8 @@ function writeBack(limit) {
     if (!b) continue; // чанк не загружен — перенесём позже
     Z.dirty.delete(i);
     const t = Z.cells[i];
-    if (t === T.FIXED) continue;
+    if (t === T.FIXED || t === T.FENCE) continue;
+    if (t === T.DOOR && /_door$|fence_gate$/.test(b.typeId)) continue; // настоящую дверь/калитку не трогаем
     if (fromReal(b.typeId) === t && t !== T.CROP && t !== T.BUSH) continue;
     try {
       if (t === T.CROP) b.setPermutation(BlockPermutation.resolve("minecraft:wheat", { growth: Math.min(7, Z.crops.get(i) || 0) }));
@@ -329,6 +330,58 @@ function nearestPlayerTo(l) {
   for (const p of world.getAllPlayers()) { const d = Math.hypot(p.location.x - l.x, p.location.z - l.z); if (d < bd) { bd = d; b = p; } }
   return b;
 }
+// ---------------------------------------------------------------------
+//  Настоящие двери: душа подходит — дверь открывается, прошла — закрывается
+// ---------------------------------------------------------------------
+const FRONT = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+const DOORS = new Map(); // "x,y,z" настоящей половинки двери, которую открыли мы -> тик, до которого держим открытой
+RT.doors = DOORS;
+const isDoorId = (id) => /_door$|fence_gate$/.test(id || "");
+function setOpen(b, open) {
+  const perm = b.permutation;
+  if (perm.getState("open_bit") === open) return false;
+  b.setPermutation(perm.withState("open_bit", open));
+  return true;
+}
+function openDoorAt(wl) {
+  const d = dim();
+  let b;
+  try { b = d.getBlock(wl); } catch { }
+  if (!b || !isDoorId(b.typeId)) return;
+  const halves = [b];
+  if (!b.typeId.endsWith("fence_gate")) {
+    try { const up = b.permutation.getState("upper_block_bit"); const o = d.getBlock({ x: wl.x, y: wl.y + (up ? -1 : 1), z: wl.z }); if (o && o.typeId === b.typeId) halves.push(o); } catch { }
+  }
+  for (const h of halves) {
+    const key = `${h.x},${h.y},${h.z}`;
+    const rec = DOORS.get(key);
+    if (rec) { rec.until = RT.tick + 40; continue; }
+    try { if (setOpen(h, true)) DOORS.set(key, { until: RT.tick + 40 }); } catch { }
+  }
+}
+function doorTick() {
+  if (Z.ready && RT.tick % 2 === 0) {
+    for (const s of M.souls.values()) {
+      if (!RT.ents.has(s.id)) continue;
+      const [dx, dz] = FRONT[s.dir | 0];
+      for (const k of [0, 1, 2]) for (const dy of [0, 1]) {
+        const x = s.x + dx * k, y = s.y + dy, z = s.z + dz * k;
+        if (get(x, y, z) === T.DOOR) openDoorAt({ x: Z.origin.x + x, y: Z.origin.y + y, z: Z.origin.z + z });
+      }
+    }
+  }
+  if (!DOORS.size) return;
+  const d = dim();
+  for (const [key, rec] of [...DOORS]) {
+    if (rec.until > RT.tick) continue;
+    const [x, y, z] = key.split(",").map(Number);
+    let b;
+    try { b = d.getBlock({ x, y, z }); } catch { }
+    if (!b) continue; // чанк не загружен — закроем позже
+    try { if (isDoorId(b.typeId)) setOpen(b, false); } catch { }
+    DOORS.delete(key);
+  }
+}
 function renderTick(stepFrac) {
   for (const [sid, r] of RT.ents) {
     const s = M.souls.get(sid);
@@ -338,27 +391,34 @@ function renderTick(stepFrac) {
     // малыш на руках у матери — рядом с ней, а не внутри неё
     if (s.age < 4 && [...M.souls.values()].some((o) => o !== s && o.x === s.x && o.z === s.z && o.age >= 4)) { const k = (s.id % 2 ? 1 : -1) * 0.55; if (s.dir % 2) to.z += k; else to.x += k; }
     if (s.pose === 2 && s.poseAt) { to.x = s.poseAt.x; to.y = s.poseAt.y; to.z = s.poseAt.z; } // лежит на настоящей кровати
-    if (to.x !== r.to.x || to.y !== r.to.y || to.z !== r.to.z) { r.from = curPos(r); r.to = to; r.k = 0; }
+    if (to.x !== r.to.x || to.y !== r.to.y || to.z !== r.to.z) { r.from = softPos(r); r.to = to; r.k = 0; r.moveT = RT.tick; }
     r.k = Math.min(1, r.k + stepFrac);
-    // взгляд: плавный поворот к Вождю, пока s.lookAt (иначе — по направлению шага)
+    // взгляд: по направлению шага; к собеседнику (разговор) и к Вождю (lookAt) — плавно, без рывков
     let yaw = YAW[s.dir];
+    const mv = r.k < 1 && (r.to.x !== r.from.x || r.to.z !== r.from.z);
+    if (mv) yaw = -Math.atan2(r.to.x - r.from.x, r.to.z - r.from.z) * 180 / Math.PI;
+    else if (s.talkWith != null && (s.talkUntil || 0) > Z.step) {
+      const q = RT.ents.get(s.talkWith);
+      if (q && q.e.isValid) { const ql = q.e.location, l = r.e.location; yaw = -Math.atan2(ql.x - l.x, ql.z - l.z) * 180 / Math.PI; }
+    }
     if (s.lookAt && r.k >= 1) {
       const p = nearestPlayerTo(r.e.location);
       if (p) yaw = -Math.atan2(p.location.x - r.e.location.x, p.location.z - r.e.location.z) * 180 / Math.PI;
     }
     if (r.yaw === undefined) r.yaw = yaw;
     const dyaw = ((yaw - r.yaw + 540) % 360) - 180;
-    r.yaw += Math.max(-20, Math.min(20, dyaw));
-    try { r.e.teleport(curPos(r), { rotation: { x: 0, y: r.yaw } }); } catch { }
+    r.yaw += Math.abs(dyaw) < 2 ? dyaw : Math.max(-30, Math.min(30, dyaw * 0.35)); // сглаженный поворот головы и тела
+    try { r.e.teleport(softPos(r), { rotation: { x: 0, y: r.yaw } }); } catch { }
     const pose = s.pose || 0, act = s.anim || 0;
     if (pose !== r.pose) { r.pose = pose; try { r.e.setProperty("fl:pose", pose); } catch { } }
     if (act !== r.act) { r.act = act; try { r.e.setProperty("fl:act", act); } catch { } }
-    const walking = r.k < 1 && !pose;
+    if (r.k < 1) r.walkT = RT.tick;
+    const walking = !pose && (r.k < 1 || RT.tick - (r.walkT || 0) < 3); // не мигает между шагами
     if (walking !== r.walk) { r.walk = walking; try { r.e.setProperty("fl:walk", walking); } catch { } }
     const st = s.stage();
     if (st !== r.stage) { r.stage = st; try { r.e.triggerEvent(STAGE_EV[st]); } catch { } }
     const royal = s.royal || (M.god && M.god.spouse === s.id);
-    const tag = `${royal ? "§6" : "§f"}${s.name}` + (Store.UI.showThoughts ? ` §7${Math.floor(s.age)}\n§b${s.th}` : "");
+    const tag = `${royal ? "§6" : "§f"}${s.name}` + (Store.UI.showThoughts ? ` §7${Math.floor(s.age)}\n§b${s.th}` : (s.thHold || 0) > Z.step ? `\n§f${s.th}` : "");
     if (tag !== r.tag) { r.tag = tag; try { r.e.nameTag = tag; } catch { } }
   }
   for (const c of [...Z.beasts, ...Z.shades]) {
@@ -370,6 +430,15 @@ function renderTick(stepFrac) {
     try { r.e.teleport(curPos(r), { rotation: { x: 0, y: YAW[c.dir || 0] } }); } catch { }
   }
 }
+// Позиция «по-человечески»: вверх на блок — небольшая дуга прыжка, вниз — ускорение падения
+const softPos = (r) => {
+  const k = r.k, dy = r.to.y - r.from.y;
+  let y;
+  if (dy > 0.4) y = r.from.y + dy * k + Math.sin(Math.PI * k) * 0.28 * Math.min(1, dy);
+  else if (dy < -0.4) y = r.from.y + dy * (k < 1 ? k * k * (0.35 + 0.65 * k) : 1);
+  else y = r.from.y + dy * k;
+  return { x: r.from.x + (r.to.x - r.from.x) * k, y, z: r.from.z + (r.to.z - r.from.z) * k };
+};
 const curPos = (r) => ({ x: r.from.x + (r.to.x - r.from.x) * r.k, y: r.from.y + (r.to.y - r.from.y) * r.k, z: r.from.z + (r.to.z - r.from.z) * r.k });
 
 function onDeaths(dead) {
@@ -462,6 +531,7 @@ export function tick() {
   onDeaths(dead);
   if (RT.tick % 20 === 0) reconcile();
   renderTick(rate > 0 ? Math.min(1, rate) : 1);
+  doorTick();
   writeBack(150);
   syncTick(400);
   // бессмертие Вождя
