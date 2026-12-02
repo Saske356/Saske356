@@ -1,0 +1,359 @@
+<title>Барбершоп «Брусок»</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Барбершоп в Казани: мужские стрижки, борода, запись онлайн в Telegram">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Yeseva+One&family=Golos+Text:wght@400;500;700&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: тёмный зал барбершопа. Слева крутится шест цирюльника, цены набраны как прейскурант с точками до суммы. Один вид для всех тем. */
+:root {
+  --bg: #0f1513;
+  --surface: #171f1c;
+  --surface-2: #1f2925;
+  --ink: #ece7dc;
+  --muted: #a3ab9f;
+  --line: #2c3833;
+  --brass: #c9a35a;
+  --brass-ink: #15110a;
+  --pole-red: #b8403a;
+  --pole-blue: #2f5a8a;
+  --pole-white: #ece7dc;
+  --f-display: "Yeseva One", Georgia, "Times New Roman", serif;
+  --f-body: "Golos Text", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font: 16px/1.6 var(--f-body); }
+.in { max-width: 1100px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2, h3 { font-family: var(--f-display); font-weight: 400; margin: 0; line-height: 1.1; text-wrap: balance; }
+h2 { font-size: clamp(30px, 4.4vw, 46px); }
+h3 { font-size: 22px; }
+p { margin: 0; }
+a { color: var(--brass); }
+.eyebrow { font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: var(--brass); font-weight: 700; }
+.mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; border: 0; cursor: pointer; text-decoration: none;
+  font: 700 16px/1 var(--f-body); padding: 16px 24px; border-radius: 999px; }
+.btn-brass { background: var(--brass); color: var(--brass-ink); }
+.btn-line { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--line); }
+.btn:hover { filter: brightness(1.08); }
+:focus-visible { outline: 3px solid var(--brass); outline-offset: 3px; }
+
+/* шапка */
+.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: rgba(15, 21, 19, .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.bar .in { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 14px; }
+.brand { font-family: var(--f-display); font-size: 24px; color: var(--ink); text-decoration: none; }
+.bar nav { display: flex; gap: 22px; }
+.bar nav a { color: var(--muted); text-decoration: none; font-weight: 500; }
+.bar nav a:hover { color: var(--ink); }
+.bar .btn { padding: 11px 18px; font-size: 14px; }
+@media (max-width: 760px) { .bar nav { display: none; } }
+
+/* герой */
+.hero .in { display: grid; grid-template-columns: 56px 1fr; gap: clamp(20px, 4vw, 48px); padding-block: clamp(40px, 8vw, 96px); }
+.hero .in > * { min-width: 0; }
+.pole { width: 56px; border-radius: 28px; min-height: 100%; position: relative; overflow: hidden;
+  box-shadow: inset 0 0 0 3px var(--brass), inset 6px 0 14px rgba(0, 0, 0, .35);
+  background: repeating-linear-gradient(-45deg, var(--pole-red) 0 18px, var(--pole-white) 18px 36px, var(--pole-blue) 36px 54px, var(--pole-white) 54px 72px);
+  background-size: 100% 101.82px; animation: spin 2.4s linear infinite; }
+@keyframes spin { to { background-position: 0 101.82px; } }
+@media (prefers-reduced-motion: reduce) { .pole { animation: none; } }
+.hero h1 { font-size: clamp(48px, 9vw, 110px); line-height: .95; margin-top: 16px; }
+.hero .sub { font-size: clamp(18px, 2.2vw, 22px); color: var(--muted); max-width: 30em; margin-top: 24px; }
+.hero .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.facts { display: flex; flex-wrap: wrap; gap: 12px 36px; margin-top: 44px; padding-top: 24px; border-top: 1px solid var(--line); }
+.facts div { display: grid; }
+.facts b { font-family: var(--f-display); font-weight: 400; font-size: 28px; }
+.facts span { color: var(--muted); font-size: 14px; }
+@media (max-width: 520px) { .hero .in { grid-template-columns: 22px 1fr; } .pole { width: 22px; } }
+
+section.sec { padding-block: clamp(56px, 8vw, 88px); border-top: 1px solid var(--line); }
+.sec-head { display: grid; gap: 12px; margin-bottom: 36px; max-width: 40em; }
+.sec-head p { color: var(--muted); font-size: 18px; }
+
+/* прейскурант */
+.menu { display: grid; grid-template-columns: 1fr 1fr; gap: 0 56px; }
+.item { padding-block: 18px; border-bottom: 1px solid var(--line); display: grid; gap: 4px; }
+.item .row { display: flex; align-items: baseline; gap: 10px; }
+.item .row h3 { font-size: 21px; }
+.item .row .leader { flex: 1; border-bottom: 2px dotted var(--line); transform: translateY(-5px); min-width: 20px; }
+.item .row .price { font: 500 18px var(--f-mono); color: var(--brass); white-space: nowrap; }
+.item p { color: var(--muted); font-size: 15px; }
+.item .dur { font: 500 13px var(--f-mono); color: var(--muted); }
+@media (max-width: 760px) { .menu { grid-template-columns: 1fr; } }
+
+/* мастера */
+.team { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.card { background: var(--surface); border-radius: 22px; padding: 24px; display: grid; gap: 14px; align-content: start; }
+.mono-ava { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; font: 32px var(--f-display); color: var(--brass-ink); background: var(--brass); }
+.card p { color: var(--muted); }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tags span { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); color: var(--ink); }
+@media (max-width: 860px) { .team { grid-template-columns: 1fr; } }
+
+/* запись */
+.book { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; background: var(--surface); border-radius: 26px; padding: clamp(20px, 4vw, 40px); }
+.book > * { min-width: 0; }
+.step-l { font-size: 13px; color: var(--muted); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 10px; }
+.choice { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+.choice button { font: 500 15px var(--f-body); padding: 10px 14px; border-radius: 12px; border: 0; cursor: pointer; background: var(--surface-2); color: var(--ink); }
+.choice button.t { font-family: var(--f-mono); min-width: 72px; }
+.choice button[aria-pressed="true"] { background: var(--brass); color: var(--brass-ink); }
+.choice button:disabled { color: var(--muted); text-decoration: line-through; cursor: default; opacity: .55; }
+.ticket { background: var(--bg); border-radius: 20px; padding: 24px; display: grid; gap: 14px; align-content: start; border: 1px dashed var(--line); }
+.ticket dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; }
+.ticket dt { color: var(--muted); }
+.ticket dd { margin: 0; text-align: right; }
+.ticket .total { border-top: 1px dashed var(--line); padding-top: 12px; display: flex; justify-content: space-between; font-size: 20px; }
+.ticket .total b { font-family: var(--f-mono); color: var(--brass); font-weight: 500; }
+.ticket .hint { color: var(--muted); font-size: 14px; }
+@media (max-width: 860px) { .book { grid-template-columns: 1fr; } }
+
+/* контакты */
+.contacts { display: grid; grid-template-columns: 1.1fr .9fr; gap: 40px; }
+.contacts > * { min-width: 0; }
+.contacts .big { font-family: var(--f-display); font-size: clamp(26px, 3.4vw, 36px); line-height: 1.2; }
+.contacts .lines { display: grid; gap: 10px; margin-top: 20px; color: var(--muted); }
+.contacts .lines b { color: var(--ink); font-weight: 500; user-select: all; }
+.hours { width: 100%; border-collapse: collapse; }
+.hours td { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.hours td:last-child { text-align: right; font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.hours tr.today td { color: var(--brass); }
+.hours tr.today td:first-child::after { content: " · сегодня"; color: var(--muted); font-size: 13px; }
+@media (max-width: 760px) { .contacts { grid-template-columns: 1fr; } }
+
+footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
+footer .in { padding-block: 28px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; }
+</style>
+
+<header class="bar">
+  <div class="in">
+    <a class="brand" href="#top">Брусок</a>
+    <nav aria-label="Разделы">
+      <a href="#prices">Услуги</a>
+      <a href="#team">Мастера</a>
+      <a href="#book">Запись</a>
+      <a href="#contacts">Контакты</a>
+    </nav>
+    <a class="btn btn-brass" href="#book">Записаться</a>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="in">
+      <div class="pole" aria-hidden="true"></div>
+      <div>
+        <span class="eyebrow">Барбершоп · Казань</span>
+        <h1>Брусок</h1>
+        <p class="sub">Мужские стрижки, борода и бритьё опасной бритвой. Записывайтесь онлайн в Telegram: свободное время видно сразу, напомним о визите заранее.</p>
+        <div class="cta">
+          <a class="btn btn-brass" href="#book">Выбрать время</a>
+          <a class="btn btn-line" href="#prices">Цены</a>
+        </div>
+        <div class="facts">
+          <div><b>10–21</b><span>пн–сб, вс 11–19</span></div>
+          <div><b>от 900 ₽</b><span>стрижка</span></div>
+          <div><b>3 мастера</b><span>в смене</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="prices">
+    <div class="in">
+      <div class="sec-head">
+        <span class="eyebrow">Прейскурант</span>
+        <h2>Услуги и цены</h2>
+      </div>
+      <div class="menu" id="menu"></div>
+    </div>
+  </section>
+
+  <section class="sec" id="team">
+    <div class="in">
+      <div class="sec-head">
+        <span class="eyebrow">Команда</span>
+        <h2>Мастера</h2>
+        <p>Можно выбрать конкретного мастера или записаться к любому свободному.</p>
+      </div>
+      <div class="team" id="team-list"></div>
+    </div>
+  </section>
+
+  <section class="sec" id="book">
+    <div class="in">
+      <div class="sec-head">
+        <span class="eyebrow">Онлайн-запись</span>
+        <h2>Выберите время</h2>
+        <p>Здесь видно свободные окна. Запись подтверждается в нашем Telegram-боте, он же напомнит о визите за день и за 2 часа.</p>
+      </div>
+      <div class="book">
+        <div>
+          <div class="step-l">Услуга</div>
+          <div class="choice" id="c-service"></div>
+          <div class="step-l">Мастер</div>
+          <div class="choice" id="c-master"></div>
+          <div class="step-l">День</div>
+          <div class="choice" id="c-day"></div>
+          <div class="step-l">Время</div>
+          <div class="choice" id="c-time"></div>
+        </div>
+        <div class="ticket" aria-live="polite">
+          <span class="eyebrow">Ваша запись</span>
+          <dl>
+            <dt>Услуга</dt><dd id="t-service">—</dd>
+            <dt>Мастер</dt><dd id="t-master">—</dd>
+            <dt>Когда</dt><dd id="t-when">—</dd>
+            <dt>Длится</dt><dd id="t-dur">—</dd>
+          </dl>
+          <div class="total"><span>К оплате в салоне</span><b id="t-price">—</b></div>
+          <a class="btn btn-brass" id="t-go" href="#book">Подтвердить в Telegram</a>
+          <p class="hint" id="t-hint">Выберите услугу и время.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="contacts">
+    <div class="in contacts">
+      <div>
+        <span class="eyebrow">Как нас найти</span>
+        <p class="big" style="margin-top:12px">Казань, ул. Образцовая, 7<br>вход со двора, вывеска с шестом</p>
+        <div class="lines">
+          <span>Телефон: <b>+7 900 000-00-00</b></span>
+          <span>Запись: <b>Telegram-бот, кнопка выше</b></span>
+          <span>Оплата картой, наличными, по СБП</span>
+        </div>
+      </div>
+      <div>
+        <span class="eyebrow">Часы работы</span>
+        <table class="hours" id="hours" style="margin-top:12px"></table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="in">
+    <span>© Барбершоп «Брусок», Казань</span>
+    <span>Демо-сайт: название, адрес и мастера вымышленные</span>
+  </div>
+</footer>
+
+<script>
+// ===== Настройки салона: под нового клиента меняется только этот блок =====
+const BOT_URL = "";   // ссылка на бота записи, например https://t.me/brusok_bot
+const SERVICES = [
+  { id: "cut",    name: "Мужская стрижка",     price: 1400, min: 60, about: "Консультация, мытьё головы, стрижка, укладка." },
+  { id: "fade",   name: "Фейд",                price: 1600, min: 60, about: "Плавный переход от кожи, чёткие контуры." },
+  { id: "beard",  name: "Оформление бороды",   price: 900,  min: 30, about: "Форма, контур, горячее полотенце, масло." },
+  { id: "combo",  name: "Стрижка + борода",    price: 2100, min: 90, about: "Полный образ за один визит." },
+  { id: "razor",  name: "Бритьё опасной бритвой", price: 1200, min: 45, about: "Распаривание, бритьё, уход после." },
+  { id: "kid",    name: "Детская стрижка",     price: 900,  min: 45, about: "Для мальчиков до 12 лет." },
+];
+const MASTERS = [
+  { id: "artur", name: "Артур", role: "Топ-барбер", about: "Стрижёт с 2016 года. Классика, кроп, работа с густыми волосами.", does: ["cut", "fade", "beard", "combo", "razor"] },
+  { id: "timur", name: "Тимур", role: "Барбер", about: "Фейды и короткие формы. Спокойно стрижёт детей.", does: ["cut", "fade", "beard", "combo", "kid"] },
+  { id: "rinat", name: "Ринат", role: "Барбер", about: "Борода и бритьё опасной бритвой. Любит длинные стрижки.", does: ["cut", "beard", "combo", "razor"] },
+];
+const HOURS = [["Понедельник", "10:00–21:00"], ["Вторник", "10:00–21:00"], ["Среда", "10:00–21:00"], ["Четверг", "10:00–21:00"],
+               ["Пятница", "10:00–21:00"], ["Суббота", "10:00–21:00"], ["Воскресенье", "11:00–19:00"]];
+// ========================================================================
+
+const rub = n => n.toLocaleString("ru-RU") + " ₽";
+const $ = id => document.getElementById(id);
+const WD = ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"];
+const MON = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+
+// прейскурант
+$("menu").innerHTML = SERVICES.map(s => `
+  <div class="item">
+    <div class="row"><h3>${s.name}</h3><span class="leader"></span><span class="price">${rub(s.price)}</span></div>
+    <p>${s.about}</p><span class="dur">${s.min} мин</span>
+  </div>`).join("");
+
+// мастера
+$("team-list").innerHTML = MASTERS.map(m => `
+  <div class="card">
+    <div class="mono-ava" aria-hidden="true">${m.name[0]}</div>
+    <div><h3>${m.name}</h3><span class="eyebrow" style="color:var(--muted)">${m.role}</span></div>
+    <p>${m.about}</p>
+    <div class="tags">${m.does.map(id => `<span>${SERVICES.find(s => s.id === id).name}</span>`).join("")}</div>
+  </div>`).join("");
+
+// часы работы, сегодняшний день подсвечен
+const todayIdx = (new Date().getDay() + 6) % 7;
+$("hours").innerHTML = HOURS.map(([d, h], i) => `<tr class="${i === todayIdx ? "today" : ""}"><td>${d}</td><td>${h}</td></tr>`).join("");
+
+// ---------- выбор времени ----------
+const st = { service: SERVICES[0].id, master: "any", day: 0, time: null };
+
+function days() {
+  const out = [], now = new Date();
+  for (let i = 0; i < 7; i++) out.push(new Date(now.getFullYear(), now.getMonth(), now.getDate() + i));
+  return out;
+}
+function dayLabel(d, i) { return i === 0 ? "Сегодня" : i === 1 ? "Завтра" : `${WD[d.getDay()]} ${d.getDate()}.${String(d.getMonth() + 1).padStart(2, "0")}`; }
+
+// Демо-занятость: стабильная для дня и мастера, чтобы при перещёлкивании не прыгала.
+function times() {
+  const d = days()[st.day];
+  const open = d.getDay() === 0 ? 11 : 10, close = d.getDay() === 0 ? 19 : 21;
+  const svc = SERVICES.find(s => s.id === st.service);
+  const out = [];
+  const now = new Date();
+  for (let m = open * 60; m + svc.min <= close * 60; m += 30) {
+    const t = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(m / 60), m % 60);
+    const seed = (d.getDate() * 31 + m / 30 * 7 + (st.master === "any" ? 0 : st.master.length * 13)) % 10;
+    const busy = st.master === "any" ? seed < 2 : seed < 4;
+    out.push({ t, disabled: busy || at - now < 60 * 60 * 1000 });
+  }
+  return out;
+}
+
+function buttons(el, items, current, onPick, cls) {
+  el.innerHTML = "";
+  items.forEach(it => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = it.label;
+    if (cls) b.className = cls;
+    b.disabled = !!it.disabled;
+    b.setAttribute("aria-pressed", String(it.value === current));
+    b.addEventListener("click", () => onPick(it.value));
+    el.appendChild(b);
+  });
+}
+
+function render() {
+  const masters = MASTERS.filter(m => m.does.includes(st.service));
+  if (st.master !== "any" && !masters.some(m => m.id === st.master)) st.master = "any";
+  buttons($("c-service"), SERVICES.map(s => ({ label: s.name, value: s.id })), st.service, v => { st.service = v; st.time = null; render(); });
+  buttons($("c-master"), [{ label: "Любой", value: "any" }, ...masters.map(m => ({ label: m.name, value: m.id }))], st.master,
+    v => { st.master = v; st.time = null; render(); });
+  buttons($("c-day"), days().map((d, i) => ({ label: dayLabel(d, i), value: i })), st.day, v => { st.day = v; st.time = null; render(); });
+  const ts = times();
+  if (st.time && ts.find(x => x.t === st.time)?.disabled) st.time = null;
+  buttons($("c-time"), ts.map(x => ({ label: x.t, value: x.t, disabled: x.disabled })), st.time, v => { st.time = v; render(); }, "t");
+  if (!ts.some(x => !x.disabled)) $("c-time").innerHTML = '<span style="color:var(--muted)">На этот день свободного времени нет, выберите другой.</span>';
+
+  const svc = SERVICES.find(s => s.id === st.service);
+  const d = days()[st.day];
+  $("t-service").textContent = svc.name;
+  $("t-master").textContent = st.master === "any" ? "любой свободный" : MASTERS.find(m => m.id === st.master).name;
+  $("t-when").textContent = st.time ? `${WD[d.getDay()]}, ${d.getDate()} ${MON[d.getMonth()]}, ${st.time}` : "выберите время";
+  $("t-dur").textContent = svc.min + " мин";
+  $("t-price").textContent = rub(svc.price);
+  const go = $("t-go");
+  if (BOT_URL) go.href = BOT_URL;
+  $("t-hint").textContent = !st.time ? "Выберите время слева."
+    : BOT_URL ? "Откроется наш бот: подтвердите запись и оставьте телефон."
+    : "Демо: на настоящем сайте эта кнопка откроет Telegram-бот записи.";
+}
+render();
+</script>
