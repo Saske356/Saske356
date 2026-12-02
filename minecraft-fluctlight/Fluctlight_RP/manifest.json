@@ -4,13 +4,13 @@
     "name": "Флактлайт: Души с нуля (RP)",
     "description": "Внешний вид душ и Кристалла Наблюдателя.",
     "uuid": "a831ea30-4223-47a4-9522-7b27da2782ef",
-    "version": [6, 0, 0],
+    "version": [6, 1, 0],
     "min_engine_version": [1, 21, 90]
   },
   "modules": [
-    { "type": "resources", "uuid": "063d1ef6-5c1a-49a0-a899-05b3d4be562f", "version": [6, 0, 0] }
+    { "type": "resources", "uuid": "063d1ef6-5c1a-49a0-a899-05b3d4be562f", "version": [6, 1, 0] }
   ],
   "dependencies": [
-    { "uuid": "173c66bb-f3ac-419e-a8db-251a3b436357", "version": [6, 0, 0] }
+    { "uuid": "173c66bb-f3ac-419e-a8db-251a3b436357", "version": [6, 1, 0] }
   ]
 }
