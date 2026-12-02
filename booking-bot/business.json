@@ -1,0 +1,30 @@
+{
+  "name": "Барбершоп «Демо»",
+  "about": "Мужские стрижки и уход за бородой в центре Казани.",
+  "address": "Казань, ул. Баумана, 1",
+  "phone": "+7 900 000-00-00",
+  "timezone": "Europe/Moscow",
+  "slot_step_min": 30,
+  "book_days_ahead": 14,
+  "min_lead_min": 60,
+  "hours": {
+    "mon": "10:00-21:00",
+    "tue": "10:00-21:00",
+    "wed": "10:00-21:00",
+    "thu": "10:00-21:00",
+    "fri": "10:00-21:00",
+    "sat": "11:00-20:00",
+    "sun": "11:00-18:00"
+  },
+  "days_off": ["2026-12-31", "2027-01-01"],
+  "services": [
+    {"id": "cut", "name": "Мужская стрижка", "price": 1200, "minutes": 60},
+    {"id": "beard", "name": "Оформление бороды", "price": 800, "minutes": 30},
+    {"id": "combo", "name": "Стрижка + борода", "price": 1800, "minutes": 90},
+    {"id": "kid", "name": "Детская стрижка", "price": 900, "minutes": 45}
+  ],
+  "masters": [
+    {"id": "artur", "name": "Артур", "services": ["cut", "beard", "combo"]},
+    {"id": "timur", "name": "Тимур", "services": ["cut", "beard", "combo", "kid"]}
+  ]
+}
