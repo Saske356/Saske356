@@ -73,6 +73,21 @@ class Paper(unittest.TestCase):
         a = pf.new_account("NEW", "trend50", 3)
         self.assertIsNone(pf.rebalance(a, 0, 1.0))
 
+    def test_random_take_profit(self):
+        a = pf.new_account("PEPE", "random_tp", 50)
+        pf.rebalance(a, 1, 100.0)
+        self.assertIsNone(pf.take_profit_hit(a, 99.0, 101.9))
+        tp = pf.take_profit_hit(a, 99.5, 102.5)
+        self.assertAlmostEqual(tp, 102.0)  # +2% цены на x50 = +100% к марже
+        pf.rebalance(a, 0, tp)
+        self.assertAlmostEqual(a["cash"], 100 - pf.FEE * 5000 + 100 - pf.FEE * 5000 * 1.02)
+        self.assertEqual(a["side"], 0)
+
+    def test_take_profit_only_for_random(self):
+        a = pf.new_account("PEPE", "trend50", 50)
+        pf.rebalance(a, -1, 100.0)
+        self.assertIsNone(pf.take_profit_hit(a, 90.0, 100.0))
+
 
 if __name__ == "__main__":
     unittest.main()

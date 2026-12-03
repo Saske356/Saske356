@@ -16,6 +16,7 @@
 import csv
 import json
 import os
+import random
 import sys
 import time
 import urllib.request
@@ -36,8 +37,13 @@ START = 100.0
 
 # trend50  — лонг, если цена выше средней за 50 дней, иначе шорт;
 # ema24_96 — лонг, если средняя за 24 часа выше средней за 96 часов, иначе шорт.
-STRATEGIES = {"trend50": "Тренд 50д", "ema24_96": "Средние 24/96ч"}
+#
+# random_tp — «как торгуют наугад»: каждый час без позиции случайно лонг или шорт,
+# закрываем при +100% к марже (тейк-профит) или по ликвидации. Только большие плечи.
+STRATEGIES = {"trend50": "Тренд 50д", "ema24_96": "Средние 24/96ч", "random_tp": "Наугад TP+100%"}
 NEED_HOURS = {"trend50": 50 * 24, "ema24_96": 96 * 3}
+RANDOM_LEVERAGES = [10, 20, 50]
+TAKE_PROFIT = 1.0   # +100% к марже на входе
 
 
 # ---------- данные MEXC ----------
@@ -158,11 +164,23 @@ def rebalance(a: dict, want: int, price: float) -> str | None:
         a["trades"] += 1
     a["side"], a["qty"] = 0, 0.0
     if want and a["cash"] > 0:
+        a["entry_equity"] = a["cash"]
         a["qty"] = a["lev"] * a["cash"] / price
         a["side"], a["entry"] = want, price
         a["cash"] -= FEE * a["qty"] * price
         a["trades"] += 1
     return {1: "ЛОНГ", -1: "ШОРТ", 0: "ЗАКРЫТ"}[want]
+
+
+def take_profit_hit(a: dict, low: float, high: float) -> float | None:
+    """Цена, по которой сработал тейк-профит (+100% к марже), если за минуту до неё дошли."""
+    if a["dead"] or not a["side"] or a["strategy"] != "random_tp":
+        return None
+    target_gain = TAKE_PROFIT * a.get("entry_equity", START)
+    tp_price = a["entry"] + a["side"] * target_gain / a["qty"]
+    best = high if a["side"] > 0 else low
+    reached = best >= tp_price if a["side"] > 0 else best <= tp_price
+    return tp_price if reached else None
 
 
 def track_drawdown(a: dict, price: float) -> None:
@@ -174,10 +192,20 @@ def track_drawdown(a: dict, price: float) -> None:
 
 # ---------- состояние и журнал ----------
 
+def planned_accounts(caps: dict[str, int]) -> list[tuple[str, str, int]]:
+    out = []
+    for c in COINS:
+        if c not in caps:
+            continue
+        for s in STRATEGIES:
+            for l in (RANDOM_LEVERAGES if s == "random_tp" else LEVERAGES):
+                if l <= caps[c]:
+                    out.append((c, s, l))
+    return out
+
+
 def new_state() -> dict:
-    caps = max_leverages()
-    accounts = [new_account(c, s, l) for c in COINS if c in caps
-                for s in STRATEGIES for l in LEVERAGES if l <= caps[c]]
+    accounts = [new_account(*k) for k in planned_accounts(max_leverages())]
     return {"accounts": accounts, "started": None, "start_price": {}, "last_check": None,
             "last_hour": None, "funding": {}}
 
@@ -187,6 +215,12 @@ def load_state() -> dict:
         with open(STATE) as f:
             st = json.load(f)
         if st["accounts"] and "coin" in st["accounts"][0]:
+            # Добавили новую стратегию или монету: новые счета стартуют со 100 $ с этого момента.
+            have = {(a["coin"], a["strategy"], a["lev"]) for a in st["accounts"]}
+            missing = [k for k in planned_accounts(max_leverages()) if k not in have]
+            st["accounts"] += [new_account(*k) for k in missing]
+            if missing:
+                st["last_hour"] = None  # чтобы новые счета вошли в рынок сразу
             return st
     return new_state()  # старый формат (только BTC) или файла нет
 
@@ -233,6 +267,16 @@ def table(st: dict, prices: dict[str, float], top: int = 15) -> str:
             lines.append(f"  x{lev:<3} {sum(map(eq, group)) / len(group):8.2f} $   "
                          f"ликвидировано {dead} из {len(group)}")
 
+    rnd = [a for a in accs if a["strategy"] == "random_tp"]
+    if rnd:
+        lines += ["", "Торговля наугад (TP +100%), по плечам:"]
+        for lev in RANDOM_LEVERAGES:
+            g = [a for a in rnd if a["lev"] == lev]
+            if g:
+                lines.append(f"  x{lev:<3} средний капитал {sum(map(eq, g)) / len(g):8.2f} $, "
+                             f"тейков +100%: {sum(a.get('tps', 0) for a in g)}, "
+                             f"ликвидаций: {sum(1 for a in g if a['dead'])} из {len(g)}")
+
     lines += ["", "По монетам: цена сейчас, «просто держать» со 100 $, лучший счёт:"]
     for coin in COINS:
         group = [a for a in accs if a["coin"] == coin]
@@ -266,10 +310,18 @@ def step(st: dict) -> None:
         price, fair = tick[coin]
         # 1. ликвидации: худшая цена с прошлой проверки
         rng = minute_range(coin, st["last_check"]) or (price, price)
+        lo, hi = min(rng[1], price), max(rng[0], price)
         for a in accs:
-            if check_liquidation(a, min(rng[1], price), max(rng[0], price), iso):
+            if check_liquidation(a, lo, hi, iso):
                 log({"time": iso, "account": name(a), "event": "ЛИКВИДАЦИЯ", "price": price, "equity": 0})
                 print(f"{iso}  💥 {name(a)} ликвидирован")
+                continue
+            tp = take_profit_hit(a, lo, hi)
+            if tp is not None:
+                rebalance(a, 0, tp)
+                a["tps"] = a.get("tps", 0) + 1
+                log({"time": iso, "account": name(a), "event": "ТЕЙК +100%", "price": tp,
+                     "equity": round(a["cash"], 2)})
         # 2. фандинг по ставке, объявленной перед расчётом
         fr = get(f"/funding_rate/{contract(coin)}")
         prev = st["funding"].get(coin)
@@ -291,7 +343,11 @@ def step(st: dict) -> None:
                 print(f"{coin}: не получил свечи ({e})")
                 continue
             for a in accs:
-                deal = rebalance(a, sig[a["strategy"]], prices[coin])
+                if a["strategy"] == "random_tp":
+                    want = random.choice((1, -1)) if not a["side"] else a["side"]
+                else:
+                    want = sig[a["strategy"]]
+                deal = rebalance(a, want, prices[coin])
                 if deal:
                     log({"time": iso, "account": name(a), "event": deal, "price": prices[coin],
                          "equity": round(equity(a, prices[coin]), 2)})
