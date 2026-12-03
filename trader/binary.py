@@ -63,6 +63,7 @@ SIGNAL_ACCOUNTS = {
     "bb2": ("Боллинджер 20/2", 1),
     "bigcandle": ("Большая свеча", -1),          # против большой свечи
     "random": ("Боллинджер 20/2", 0),            # в те же моменты, но сторона наугад
+    "ml": ("Модель ML (5% самых уверенных)", 1),  # ml_lab.py --save
 }
 
 
@@ -196,13 +197,21 @@ def step_signals(st: dict, q: dict, signals: dict, rnd: random.Random) -> None:
 
 
 def current_signals() -> dict[str, dict[str, int]]:
-    out = {}
+    out, candles = {}, {}
     for coin in COINS:
         try:
-            r = minute_lab.rules(minute_candles(coin))
+            candles[coin] = minute_candles(coin)
+            r = minute_lab.rules(candles[coin])
             out[coin] = {name: int(s.iloc[-1]) for name, s in r.items()}
         except Exception as e:
             print("свечи", coin, e, flush=True)
+    try:
+        import ml_lab
+        if "BTC" in candles and "ETH" in candles:
+            for coin, side in ml_lab.live_signals(candles).items():
+                out[coin][SIGNAL_ACCOUNTS["ml"][0]] = side
+    except Exception as e:
+        print("модель:", e, flush=True)
     return out
 
 
@@ -255,7 +264,9 @@ def load() -> dict:
     if os.path.exists(STATE):
         with open(STATE) as f:
             st = json.load(f)
-        st.setdefault("accounts", [new_account(k) for k in SIGNAL_ACCOUNTS])
+        st.setdefault("accounts", [])
+        have = {a["key"] for a in st["accounts"]}
+        st["accounts"] += [new_account(k) for k in SIGNAL_ACCOUNTS if k not in have]
         return st
     return new_state()
 
