@@ -58,11 +58,21 @@ def ask(prompt: str) -> dict:
         return json.loads(json.load(r)["choices"][0]["message"]["content"])
 
 
-def decide(candles: dict, spreads: dict, history: list[dict]) -> tuple[str | None, int, str]:
-    """(монета, +1/−1, объяснение); монета None — пропуск."""
-    ans = ask(describe(candles, spreads) + "\n\n" + history_text(history))
+def decide(candles: dict, spreads: dict, history: list[dict],
+           hint: dict[str, int] | None = None) -> tuple[str | None, int, str]:
+    """(монета, +1/−1, объяснение); монета None — пропуск.
+    hint: сигналы Боллинджера 20/2 {монета: +1/−1}; тогда ИИ выбирает только среди них или пропускает."""
+    prompt = describe(candles, spreads) + "\n\n" + history_text(history)
+    if hint:
+        prompt += ("\n\nСейчас сигнал «возврат от полосы Боллинджера 20/2» (исторически ~58% угадываний) на: "
+                   + ", ".join(f"{c} {'up' if s > 0 else 'down'}" for c, s in hint.items())
+                   + ". Выбери ОДНУ из этих монет в направлении сигнала, если подтверждаешь его, "
+                     "или skip, если видишь риск (например, весь рынок падает или растёт вместе).")
+    ans = ask(prompt)
     side = {"up": 1, "down": -1}.get(str(ans.get("side")).lower(), 0)
     coin = ans.get("coin")
+    if hint is not None and (coin not in hint or side != hint.get(coin)):
+        return None, 0, str(ans.get("reason", ""))
     if not side or coin not in candles:
         return None, 0, str(ans.get("reason", ""))
     return coin, side, str(ans.get("reason", ""))

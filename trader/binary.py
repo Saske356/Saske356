@@ -65,6 +65,7 @@ SIGNAL_ACCOUNTS = {
     "random": ("Боллинджер 20/2", 0),            # в те же моменты, но сторона наугад
     "ml": ("Модель ML (5% самых уверенных)", 1),  # ml_lab.py --save
     "ai": ("ИИ-ассистент (Groq)", 1),             # ai_trader.py
+    "bb2ai": ("Боллинджер 20/2 + проверка ИИ", 1),  # ИИ подтверждает или отклоняет сигнал
 }
 HISTORY = 30        # сколько последних ставок помнит счёт (ИИ учится на них)
 
@@ -204,24 +205,29 @@ def step_signals(st: dict, q: dict, rnd: random.Random) -> None:
         st["signal_house"] = st.get("signal_house", 0.0) + settle_account(acc, q)
         if acc["key"] == "ai":
             ai_bet(acc, candles, q, signals)
+        elif acc["key"] == "bb2ai":
+            hint = {c: s["Боллинджер 20/2"] for c, s in signals.items() if s.get("Боллинджер 20/2")}
+            if hint:
+                ai_bet(acc, candles, q, signals, hint)
         signal_bets(acc, signals, q, rnd)
 
 
-def ai_bet(acc: dict, candles: dict, q: dict, signals: dict) -> None:
+def ai_bet(acc: dict, candles: dict, q: dict, signals: dict, hint: dict | None = None) -> None:
     """Спросить ИИ и записать его решение как сигнал для этого счёта."""
-    rule = SIGNAL_ACCOUNTS["ai"][0]
+    rule = SIGNAL_ACCOUNTS[acc["key"]][0]
     if acc["balance"] < MIN_BET or len(candles) < len(COINS) // 2:
         return
     try:
         import ai_trader
         spreads = {c: (float(t["ask1"]) - float(t["bid1"])) / float(t["lastPrice"]) * 100
                    for t in get("/ticker") if (c := t["symbol"].removesuffix("_USDT")) in candles}
-        coin, side, reason = ai_trader.decide(candles, spreads, acc.get("history", []))
+        coin, side, reason = ai_trader.decide(candles, spreads, acc.get("history", []), hint)
     except Exception as e:
         print("ИИ:", e, flush=True)
         return
     acc["last_reason"] = f"{coin or 'пропуск'} {'↑' if side > 0 else '↓' if side < 0 else ''} {reason}"[:200]
-    print(datetime.now(timezone.utc).strftime("%H:%M"), "ИИ:", acc["last_reason"], flush=True)
+    print(datetime.now(timezone.utc).strftime("%H:%M"), "ИИ" + (" (Боллинджер)" if hint else "") + ":",
+          acc["last_reason"], flush=True)
     if coin:
         signals.setdefault(coin, {})[rule] = side
 
