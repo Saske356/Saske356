@@ -17,6 +17,11 @@
   reverse  — против прошлой минуты, весь баланс;
   martin   — мартингейл: наугад, после проигрыша ставка удваивается, после выигрыша снова 1 $.
 
+Ещё есть счета, которые ставят 10% банка только по сигналам индикаторов (см. minute_lab.py),
+на всех монетах сразу. Ставка рассчитывается по средней цене между лучшими покупкой и продажей
+(как у площадок, которые берут котировку, а не последнюю сделку). Для сравнения считаем,
+как сыграла бы та же ставка по цене последней сделки.
+
 Запуск:
   python binary.py            — играть, раз в минуту
   python binary.py --table    — показать итоги
@@ -30,7 +35,8 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from paper_futures import COINS, tickers
+import minute_lab
+from paper_futures import API, COINS, get
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "binary_state.json")
@@ -50,13 +56,91 @@ STRATEGIES = {
 }
 
 
+BANK_SHARE = 0.10
+SIGNAL_ACCOUNTS = {
+    "bb3": ("Боллинджер 20/3", 1),
+    "rsibb": ("RSI(14) + Боллинджер вместе", 1),
+    "bb2": ("Боллинджер 20/2", 1),
+    "bigcandle": ("Большая свеча", -1),          # против большой свечи
+    "random": ("Боллинджер 20/2", 0),            # в те же моменты, но сторона наугад
+}
+
+
+def quotes() -> dict[str, tuple[float, float]]:
+    """{монета: (средняя цена между bid и ask, последняя сделка)}."""
+    out = {}
+    for t in get("/ticker"):
+        coin = t["symbol"].removesuffix("_USDT")
+        if coin in COINS:
+            bid, ask, last = float(t["bid1"]), float(t["ask1"]), float(t["lastPrice"])
+            out[coin] = ((bid + ask) / 2 if bid and ask else last, last)
+    return out
+
+
+def minute_candles(coin: str, n: int = 300):
+    """Последние n закрытых минутных свечей."""
+    import pandas as pd
+    now = int(time.time()) // 60 * 60
+    d = get(f"/kline/{coin}_USDT?interval=Min1&start={now - n * 60}&end={now - 60}")
+    df = pd.DataFrame({k: d[k] for k in ("time", "open", "high", "low", "close", "vol")})
+    df = df[df.time < now]
+    df.index = pd.to_datetime(df.pop("time"), unit="s", utc=True)
+    return df
+
+
+def new_account(key: str) -> dict:
+    return {"key": key, "balance": START, "open": [], "bets": 0, "wins": 0, "bets_last": 0, "wins_last": 0,
+            "peak": START, "low": START}
+
+
+def signal_bets(acc: dict, signals: dict[str, dict[str, int]], q: dict, rnd: random.Random) -> None:
+    rule, how = SIGNAL_ACCOUNTS[acc["key"]]
+    for coin, sig in signals.items():
+        side = sig.get(rule, 0)
+        if not side or coin not in q or acc["balance"] < MIN_BET:
+            continue
+        side = rnd.choice((1, -1)) if how == 0 else side * how
+        amount = round(min(acc["balance"], max(MIN_BET, acc["balance"] * BANK_SHARE)), 6)
+        acc["balance"] -= amount
+        acc["open"].append({"coin": coin, "side": side, "amount": amount, "mid": q[coin][0], "last": q[coin][1]})
+
+
+def settle_account(acc: dict, q: dict) -> float:
+    house, still = 0.0, []
+    for b in acc["open"]:
+        if b["coin"] not in q:
+            still.append(b)
+            continue
+        mid, last = q[b["coin"]]
+        lm = (last > b["last"]) - (last < b["last"])
+        if lm:
+            acc["bets_last"] += 1
+            acc["wins_last"] += lm == b["side"]
+        m = (mid > b["mid"]) - (mid < b["mid"])
+        if m == 0:
+            acc["balance"] += b["amount"]
+        elif m == b["side"]:
+            acc["balance"] += b["amount"] * (1 + PAYOUT)
+            acc["bets"] += 1
+            acc["wins"] += 1
+            house -= b["amount"] * PAYOUT
+        else:
+            acc["bets"] += 1
+            house += b["amount"]
+    acc["open"] = still
+    acc["peak"] = max(acc["peak"], acc["balance"])
+    acc["low"] = min(acc["low"], acc["balance"])
+    return house
+
+
 def new_state(seed: int | None = None) -> dict:
     rnd = random.Random(seed)
     players = [{"id": f"{s}-{i}", "strategy": s, "coin": rnd.choice(COINS), "balance": START,
                 "status": "играет", "bets": 0, "wins": 0, "peak": START, "loss_streak": 0, "bet": None}
                for s in STRATEGIES for i in range(PLAYERS)]
     return {"started": datetime.now(timezone.utc).isoformat(timespec="minutes"),
-            "players": players, "last_price": {}, "prev_move": {}, "house": 0.0, "minutes": 0}
+            "players": players, "last_price": {}, "prev_move": {}, "house": 0.0, "minutes": 0,
+            "accounts": [new_account(k) for k in SIGNAL_ACCOUNTS]}
 
 
 def stake(p: dict) -> float:
@@ -105,6 +189,23 @@ def settle(p: dict, price: float) -> float:
     return house
 
 
+def step_signals(st: dict, q: dict, signals: dict, rnd: random.Random) -> None:
+    for acc in st["accounts"]:
+        st["signal_house"] = st.get("signal_house", 0.0) + settle_account(acc, q)
+        signal_bets(acc, signals, q, rnd)
+
+
+def current_signals() -> dict[str, dict[str, int]]:
+    out = {}
+    for coin in COINS:
+        try:
+            r = minute_lab.rules(minute_candles(coin))
+            out[coin] = {name: int(s.iloc[-1]) for name, s in r.items()}
+        except Exception as e:
+            print("свечи", coin, e, flush=True)
+    return out
+
+
 def step(st: dict, prices: dict[str, float], rnd: random.Random) -> None:
     for coin, price in prices.items():
         old = st["last_price"].get(coin)
@@ -137,13 +238,25 @@ def table(st: dict) -> str:
                    f"{money:>9.0f} $ {wins / bets if bets else 0:>8.1%}")
     total = len(st["players"]) * START
     out.append(f"\nВсе игроки внесли {total:.0f} $. Площадка заработала {st['house']:+.0f} $.")
+    out.append(f"\nСчета по индикаторам: старт {START:.0f} $, ставка {BANK_SHARE:.0%} банка (не меньше {MIN_BET:.0f} $),"
+               f" все монеты. Нужно угадывать ≥ {1 / (1 + PAYOUT):.1%}.")
+    out.append(f"{'правило':40} {'баланс':>8} {'ставок':>7} {'угадано':>8} {'по последней сделке':>20} {'мин':>6} {'макс':>6}")
+    for a in st.get("accounts", []):
+        rule, how = SIGNAL_ACCOUNTS[a["key"]]
+        title = ("Наугад в моменты: " if how == 0 else "Против: " if how < 0 else "") + rule
+        bal = a["balance"] + sum(b["amount"] for b in a["open"])
+        p = a["wins"] / a["bets"] if a["bets"] else 0
+        pl = a["wins_last"] / a["bets_last"] if a["bets_last"] else 0
+        out.append(f"{title:40} {bal:>6.2f} $ {a['bets']:>7} {p:>8.1%} {pl:>20.1%} {a['low']:>6.2f} {a['peak']:>6.2f}")
     return "\n".join(out)
 
 
 def load() -> dict:
     if os.path.exists(STATE):
         with open(STATE) as f:
-            return json.load(f)
+            st = json.load(f)
+        st.setdefault("accounts", [new_account(k) for k in SIGNAL_ACCOUNTS])
+        return st
     return new_state()
 
 
@@ -165,11 +278,12 @@ def main() -> None:
     while True:
         time.sleep(60 - time.time() % 60)       # ровно на начале минуты
         try:
-            prices = {c: v[0] for c, v in tickers().items()}
+            q = quotes()
         except Exception as e:                  # сеть упала: ставки доиграем в следующую минуту
             print("ошибка:", e, flush=True)
             continue
-        step(st, prices, rnd)
+        step(st, {c: v[1] for c, v in q.items()}, rnd)
+        step_signals(st, q, current_signals(), rnd)
         save(st)
         if st["minutes"] % 10 == 0:
             print(datetime.now(timezone.utc).isoformat(timespec="minutes"), flush=True)

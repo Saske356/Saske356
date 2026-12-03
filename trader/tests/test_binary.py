@@ -55,6 +55,25 @@ class TestBinary(unittest.TestCase):
         b.step(st, {c: 101.0 for c in coins}, random.Random(0))
         self.assertTrue(all(p["bets"] == 1 for p in st["players"]))
 
+    def test_signal_account_bets_ten_percent_and_settles_on_mid(self):
+        acc = b.new_account("bb2")
+        acc["balance"] = 50.0
+        q = {"BTC": (100.0, 100.5), "ETH": (10.0, 10.0)}
+        b.signal_bets(acc, {"BTC": {"Боллинджер 20/2": 1}, "ETH": {"Боллинджер 20/2": 0}}, q, random.Random(0))
+        self.assertEqual(len(acc["open"]), 1)
+        self.assertAlmostEqual(acc["open"][0]["amount"], 5.0)
+        # средняя цена выросла, последняя сделка упала: считается средняя
+        house = b.settle_account(acc, {"BTC": (100.1, 100.4), "ETH": (10.0, 10.0)})
+        self.assertAlmostEqual(acc["balance"], 45.0 + 9.0)
+        self.assertAlmostEqual(house, -4.0)
+        self.assertEqual((acc["wins"], acc["bets_last"], acc["wins_last"]), (1, 1, 0))
+
+    def test_contrarian_and_min_bet(self):
+        acc = b.new_account("bigcandle")
+        acc["balance"] = 3.0
+        b.signal_bets(acc, {"SOL": {"Большая свеча": 1}}, {"SOL": (1.0, 1.0)}, random.Random(0))
+        self.assertEqual((acc["open"][0]["side"], acc["open"][0]["amount"]), (-1, 1.0))
+
 
 if __name__ == "__main__":
     unittest.main()
