@@ -17,8 +17,9 @@
   * вход и выход стоят COST от суммы позиции (спот 0,1% + фьючерс 0,05% + проскальзывание, туда и обратно);
   * капитал: половина на спот, половина — залог под шорт с плечом x1, поэтому доход на капитал вдвое
     меньше дохода на позицию;
-  * ликвидация шорта x1 — если монета за время удержания выросла в 2 раза (по дневному максимуму):
-    тогда считаем, что потеряли всю позицию (на деле можно спасти, перекинув деньги, но мы не рассчитываем).
+  * ликвидация шорта x1 — если монета за время удержания выросла в 2 раза (по дневному максимуму).
+    Залог шорта сгорает, но спот вырос на столько же, так что связка в целом примерно в нуле;
+    штраф ликвидации и проскальзывание при срочной продаже спота считаем как LIQ_LOSS позиции.
 Не учтено: разница цен спота и фьючерса при входе и выходе, проценты на свободные USDT, риск биржи.
 
 Запуск:  python funding_arb.py
@@ -44,6 +45,7 @@ LIST = "https://s3-ap-northeast-1.amazonaws.com/data.binance.vision?delimiter=/&
 START = (2022, 1)
 COST = 0.005          # туда и обратно, от суммы позиции
 SPLIT = 0.5           # доля капитала, которая реально «стоит в позиции» (x1: половина спот, половина залог)
+LIQ_LOSS = 0.05      # потеря при ликвидации шорта, доля позиции
 IN_SAMPLE = ("2022-01-01", "2023-12-31")
 OUT_SAMPLE = ("2024-01-01", "2099-01-01")
 
@@ -138,13 +140,16 @@ def hunt(f, high, close, n, k, thr, span=None):
     sig = f.rolling(k, min_periods=k).mean().shift(1)      # только прошлые дни
     prev = close.shift(1)
     days = f.index if span is None else f.loc[span[0]:span[1]].index
-    eq, slots, curve, log = 1.0, {}, [], {"входов": 0, "ликвидаций": 0}
+    eq, slots, curve = 1.0, {}, []
+    log = {"входов": 0, "ликвидаций": 0, "фандинг": 0.0, "издержки": 0.0, "потери на ликвидациях": 0.0}
     for d in days:
         s = sig.loc[d]
         # выход: фандинг упал или монета пропала
         for sym in list(slots):
             if not (s.get(sym, np.nan) >= thr / 2) or np.isnan(close.at[d, sym]):
-                eq -= slots.pop(sym)["w"] * COST / 2 * SPLIT
+                c_ = slots.pop(sym)["w"] * COST / 2 * SPLIT
+                eq -= c_
+                log["издержки"] += c_
         # вход: лучшие по фандингу
         free = n - len(slots)
         if free > 0:
@@ -153,18 +158,24 @@ def hunt(f, high, close, n, k, thr, span=None):
             for sym in cand.index:
                 entry = prev.at[d, sym]                        # входим в начале дня по вчерашнему закрытию
                 slots[sym] = {"w": eq / n, "entry": close.at[d, sym] if np.isnan(entry) else entry}
-                eq -= slots[sym]["w"] * COST / 2 * SPLIT
+                c_ = slots[sym]["w"] * COST / 2 * SPLIT
+                eq -= c_
+                log["издержки"] += c_
                 log["входов"] += 1
         # доход за день
         for sym in list(slots):
             w = slots[sym]["w"]
             if high.at[d, sym] >= 2 * slots[sym]["entry"]:          # шорт x1 ликвидирован
-                eq -= w * SPLIT                                       # теряем залог (половину слота)
+                loss = w * SPLIT * (LIQ_LOSS + COST / 2)
+                eq -= loss
+                log["потери на ликвидациях"] += loss
                 slots.pop(sym)
                 log["ликвидаций"] += 1
                 continue
             fr = f.at[d, sym]
-            eq += w * SPLIT * (0.0 if np.isnan(fr) else fr)
+            got = w * SPLIT * (0.0 if np.isnan(fr) else fr)
+            eq += got
+            log["фандинг"] += got
         curve.append(eq)
     return pd.Series(curve, index=days), log
 
@@ -212,6 +223,8 @@ def main():
     print(f"\n   Лучшее на 2022–23 проверяем на 2024–26 (эти годы при подборе не использовались):")
     c, log = hunt(f, high, close, n, k, thr, OUT_SAMPLE)
     print(f"   {yearly(c):+.1%} в год, просадка {dd(c):.1%}, входов {log['входов']}, ликвидаций {log['ликвидаций']}")
+    print(f"   Из чего (доли стартового капитала): фандинг {log['фандинг']:+.1%}, издержки −{log['издержки']:.1%},"
+          f" ликвидации −{log['потери на ликвидациях']:.1%}")
     print("   По годам:", ", ".join(f"{yr}: {g.iloc[-1] / g.iloc[0] - 1:+.0%}" for yr, g in c.groupby(c.index.year)))
     allout = sorted(yearly(hunt(f, high, close, n2, k2, t2, OUT_SAMPLE)[0]) for n2, k2, t2 in grid)
     print(f"   Разброс всех {len(grid)} вариантов на 2024–26: от {allout[0]:+.1%} до {allout[-1]:+.1%} в год,"
