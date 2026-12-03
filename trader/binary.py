@@ -64,7 +64,9 @@ SIGNAL_ACCOUNTS = {
     "bigcandle": ("Большая свеча", -1),          # против большой свечи
     "random": ("Боллинджер 20/2", 0),            # в те же моменты, но сторона наугад
     "ml": ("Модель ML (5% самых уверенных)", 1),  # ml_lab.py --save
+    "ai": ("ИИ-ассистент (Groq)", 1),             # ai_trader.py
 }
+HISTORY = 30        # сколько последних ставок помнит счёт (ИИ учится на них)
 
 
 def quotes() -> dict[str, tuple[float, float]]:
@@ -91,19 +93,21 @@ def minute_candles(coin: str, n: int = 300):
 
 def new_account(key: str) -> dict:
     return {"key": key, "balance": START, "open": [], "bets": 0, "wins": 0, "bets_last": 0, "wins_last": 0,
-            "peak": START, "low": START}
+            "peak": START, "low": START, "history": [], "started": datetime.now(timezone.utc).isoformat(timespec="minutes")}
 
 
 def signal_bets(acc: dict, signals: dict[str, dict[str, int]], q: dict, rnd: random.Random) -> None:
+    """Не больше одной ставки в минуту: монеты двигаются вместе, и 12 ставок разом — это одна
+    большая ставка. Если сигнал на нескольких монетах, берём одну случайную."""
     rule, how = SIGNAL_ACCOUNTS[acc["key"]]
-    for coin, sig in signals.items():
-        side = sig.get(rule, 0)
-        if not side or coin not in q or acc["balance"] < MIN_BET:
-            continue
-        side = rnd.choice((1, -1)) if how == 0 else side * how
-        amount = round(min(acc["balance"], max(MIN_BET, acc["balance"] * BANK_SHARE)), 6)
-        acc["balance"] -= amount
-        acc["open"].append({"coin": coin, "side": side, "amount": amount, "mid": q[coin][0], "last": q[coin][1]})
+    cands = [(c, sig.get(rule, 0)) for c, sig in signals.items() if sig.get(rule, 0) and c in q]
+    if not cands or acc["balance"] < MIN_BET:
+        return
+    coin, side = rnd.choice(cands)
+    side = rnd.choice((1, -1)) if how == 0 else side * how
+    amount = round(min(acc["balance"], max(MIN_BET, acc["balance"] * BANK_SHARE)), 6)
+    acc["balance"] -= amount
+    acc["open"].append({"coin": coin, "side": side, "amount": amount, "mid": q[coin][0], "last": q[coin][1]})
 
 
 def settle_account(acc: dict, q: dict) -> float:
@@ -118,6 +122,10 @@ def settle_account(acc: dict, q: dict) -> float:
             acc["bets_last"] += 1
             acc["wins_last"] += lm == b["side"]
         m = (mid > b["mid"]) - (mid < b["mid"])
+        if m:
+            acc.setdefault("history", []).append({"coin": b["coin"], "side": "up" if b["side"] > 0 else "down",
+                                                  "win": m == b["side"]})
+            acc["history"] = acc["history"][-HISTORY:]
         if m == 0:
             acc["balance"] += b["amount"]
         elif m == b["side"]:
@@ -190,13 +198,35 @@ def settle(p: dict, price: float) -> float:
     return house
 
 
-def step_signals(st: dict, q: dict, signals: dict, rnd: random.Random) -> None:
+def step_signals(st: dict, q: dict, rnd: random.Random) -> None:
+    signals, candles = current_signals()
     for acc in st["accounts"]:
         st["signal_house"] = st.get("signal_house", 0.0) + settle_account(acc, q)
+        if acc["key"] == "ai":
+            ai_bet(acc, candles, q, signals)
         signal_bets(acc, signals, q, rnd)
 
 
-def current_signals() -> dict[str, dict[str, int]]:
+def ai_bet(acc: dict, candles: dict, q: dict, signals: dict) -> None:
+    """Спросить ИИ и записать его решение как сигнал для этого счёта."""
+    rule = SIGNAL_ACCOUNTS["ai"][0]
+    if acc["balance"] < MIN_BET or len(candles) < len(COINS) // 2:
+        return
+    try:
+        import ai_trader
+        spreads = {c: (float(t["ask1"]) - float(t["bid1"])) / float(t["lastPrice"]) * 100
+                   for t in get("/ticker") if (c := t["symbol"].removesuffix("_USDT")) in candles}
+        coin, side, reason = ai_trader.decide(candles, spreads, acc.get("history", []))
+    except Exception as e:
+        print("ИИ:", e, flush=True)
+        return
+    acc["last_reason"] = f"{coin or 'пропуск'} {'↑' if side > 0 else '↓' if side < 0 else ''} {reason}"[:200]
+    print(datetime.now(timezone.utc).strftime("%H:%M"), "ИИ:", acc["last_reason"], flush=True)
+    if coin:
+        signals.setdefault(coin, {})[rule] = side
+
+
+def current_signals() -> tuple[dict[str, dict[str, int]], dict]:
     out, candles = {}, {}
     for coin in COINS:
         try:
@@ -212,7 +242,7 @@ def current_signals() -> dict[str, dict[str, int]]:
                 out[coin][SIGNAL_ACCOUNTS["ml"][0]] = side
     except Exception as e:
         print("модель:", e, flush=True)
-    return out
+    return out, candles
 
 
 def step(st: dict, prices: dict[str, float], rnd: random.Random) -> None:
@@ -257,6 +287,8 @@ def table(st: dict) -> str:
         p = a["wins"] / a["bets"] if a["bets"] else 0
         pl = a["wins_last"] / a["bets_last"] if a["bets_last"] else 0
         out.append(f"{title:40} {bal:>6.2f} $ {a['bets']:>7} {p:>8.1%} {pl:>20.1%} {a['low']:>6.2f} {a['peak']:>6.2f}")
+        if a.get("last_reason"):
+            out.append(f"{'':4}последнее решение ИИ: {a['last_reason']}")
     return "\n".join(out)
 
 
@@ -282,6 +314,9 @@ def main() -> None:
     if "--reset" in sys.argv and os.path.exists(STATE):
         os.remove(STATE)
     st = load()
+    if "--reset-accounts" in sys.argv:
+        st["accounts"] = [new_account(k) for k in SIGNAL_ACCOUNTS]
+        save(st)
     if "--table" in sys.argv:
         print(table(st))
         return
@@ -294,7 +329,7 @@ def main() -> None:
             print("ошибка:", e, flush=True)
             continue
         step(st, {c: v[1] for c, v in q.items()}, rnd)
-        step_signals(st, q, current_signals(), rnd)
+        step_signals(st, q, rnd)
         save(st)
         if st["minutes"] % 10 == 0:
             print(datetime.now(timezone.utc).isoformat(timespec="minutes"), flush=True)

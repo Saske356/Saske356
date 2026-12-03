@@ -60,6 +60,7 @@ class TestBinary(unittest.TestCase):
         acc["balance"] = 50.0
         q = {"BTC": (100.0, 100.5), "ETH": (10.0, 10.0)}
         b.signal_bets(acc, {"BTC": {"Боллинджер 20/2": 1}, "ETH": {"Боллинджер 20/2": 0}}, q, random.Random(0))
+        b.signal_bets(acc, {}, q, random.Random(0))
         self.assertEqual(len(acc["open"]), 1)
         self.assertAlmostEqual(acc["open"][0]["amount"], 5.0)
         # средняя цена выросла, последняя сделка упала: считается средняя
@@ -67,6 +68,14 @@ class TestBinary(unittest.TestCase):
         self.assertAlmostEqual(acc["balance"], 45.0 + 9.0)
         self.assertAlmostEqual(house, -4.0)
         self.assertEqual((acc["wins"], acc["bets_last"], acc["wins_last"]), (1, 1, 0))
+        self.assertEqual(acc["history"], [{"coin": "BTC", "side": "up", "win": True}])
+
+    def test_one_bet_per_minute_even_if_all_coins_signal(self):
+        acc = b.new_account("bb2")
+        q = {c: (1.0, 1.0) for c in ("BTC", "ETH", "SOL")}
+        b.signal_bets(acc, {c: {"Боллинджер 20/2": 1} for c in q}, q, random.Random(0))
+        self.assertEqual(len(acc["open"]), 1)
+        self.assertAlmostEqual(acc["balance"], 9.0)
 
     def test_contrarian_and_min_bet(self):
         acc = b.new_account("bigcandle")
