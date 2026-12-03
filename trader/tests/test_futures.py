@@ -40,7 +40,7 @@ class Backtest(unittest.TestCase):
 
 class Paper(unittest.TestCase):
     def test_flip_and_fees(self):
-        a = pf.new_account("trend50", 5)
+        a = pf.new_account("BTC", "trend50", 5)
         self.assertEqual(pf.rebalance(a, 1, 100.0), "ЛОНГ")
         self.assertAlmostEqual(a["qty"], 5.0)
         self.assertAlmostEqual(pf.equity(a, 110), 100 - pf.FEE * 500 + 50)
@@ -49,7 +49,7 @@ class Paper(unittest.TestCase):
         self.assertEqual(a["trades"], 3)
 
     def test_liquidation_matches_backtest_threshold(self):
-        a = pf.new_account("trend50", 10)
+        a = pf.new_account("BTC", "trend50", 10)
         pf.rebalance(a, 1, 100.0)
         self.assertFalse(pf.check_liquidation(a, 91.0, 100.0, "t"))
         self.assertTrue(pf.check_liquidation(a, 90.0, 100.0, "t"))
@@ -57,7 +57,7 @@ class Paper(unittest.TestCase):
         self.assertIsNone(pf.rebalance(a, -1, 120.0))  # мёртвый счёт не торгует
 
     def test_short_liquidated_by_spike_up(self):
-        a = pf.new_account("ema24_96", 20)
+        a = pf.new_account("PEPE", "ema24_96", 20)
         pf.rebalance(a, -1, 100.0)
         self.assertFalse(pf.check_liquidation(a, 100.0, 104.0, "t"))
         self.assertTrue(pf.check_liquidation(a, 100.0, 105.0, "t"))
@@ -66,6 +66,12 @@ class Paper(unittest.TestCase):
         up = list(np.linspace(100, 200, 1300))
         self.assertEqual(pf.signals(up), {"trend50": 1, "ema24_96": 1})
         self.assertEqual(pf.signals(up[::-1]), {"trend50": -1, "ema24_96": -1})
+
+    def test_new_coin_without_history_stays_flat(self):
+        short = list(np.linspace(1, 2, 400))  # торгуется ~17 дней
+        self.assertEqual(pf.signals(short), {"trend50": 0, "ema24_96": 1})
+        a = pf.new_account("NEW", "trend50", 3)
+        self.assertIsNone(pf.rebalance(a, 0, 1.0))
 
 
 if __name__ == "__main__":

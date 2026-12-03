@@ -1,15 +1,16 @@
-"""Бумажные фьючерсы в реальном времени: несколько виртуальных счетов с разными плечами
-торгуют параллельно на живых ценах MEXC (BTC_USDT, бессрочный фьючерс).
+"""Бумажные фьючерсы в реальном времени: BTC, ETH, SOL и мем-коины на живых ценах MEXC.
 
-Ключи и настоящие деньги не нужны. Каждый счёт стартует со 100 виртуальных USDT.
-Учитываются комиссии, фандинг по настоящей ставке MEXC и ликвидации: если цена хоть раз
-за минуту дошла до уровня ликвидации, счёт обнуляется и выбывает.
+На каждую монету заводятся виртуальные счета: 2 стратегии × несколько плеч, по 100 USDT.
+Торговля идёт только с момента запуска. Учитываются комиссии, фандинг по настоящей
+ставке MEXC и ликвидации: если цена хоть раз за минуту дошла до уровня ликвидации,
+счёт обнуляется и выбывает. Плечо не выше того, что разрешает MEXC для этой монеты.
 
 Запуск:
   python paper_futures.py            — работать постоянно (проверка раз в минуту)
   python paper_futures.py --once     — один шаг (для cron раз в минуту)
   python paper_futures.py --table    — показать таблицу счетов
   python paper_futures.py --reset    — начать заново
+Ключи и настоящие деньги не нужны.
 """
 
 import csv
@@ -24,20 +25,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "futures_state.json")
 TRADES = os.path.join(HERE, "futures_trades.csv")
 API = "https://contract.mexc.com/api/v1/contract"
-SYMBOL = "BTC_USDT"
 
-FEE = 0.0007      # как в бэктесте: комиссия тейкера + проскальзывание, на каждую сторону
-MAINT = 0.005
+COINS = ["BTC", "ETH", "SOL",                                  # крупные
+         "DOGE", "PEPE", "SHIB", "WIF", "FLOKI", "1000BONK",   # мем-коины
+         "FARTCOIN", "PENGU", "POPCAT"]
+LEVERAGES = [1, 3, 5, 10, 20, 50]
+FEE = 0.0007      # комиссия тейкера + проскальзывание, на каждую сторону сделки
+MAINT = 0.005     # поддерживающая маржа (у мем-коинов на бирже она бывает выше)
 START = 100.0
-LEVERAGES = [1, 2, 3, 5, 10, 20, 50]
 
-# Две стратегии из бэктеста:
-#  trend50 — лучшая на 2020–22 по BTC: лонг, если цена выше средней за 50 дней, иначе шорт;
-#  ema24_96 — активнее: лонг, если быстрая средняя (24 ч) выше медленной (96 ч), иначе шорт.
-STRATEGIES = {
-    "trend50": "Тренд 50 дней",
-    "ema24_96": "Средние 24/96 ч",
-}
+# trend50  — лонг, если цена выше средней за 50 дней, иначе шорт;
+# ema24_96 — лонг, если средняя за 24 часа выше средней за 96 часов, иначе шорт.
+STRATEGIES = {"trend50": "Тренд 50д", "ema24_96": "Средние 24/96ч"}
+NEED_HOURS = {"trend50": 50 * 24, "ema24_96": 96 * 3}
 
 
 # ---------- данные MEXC ----------
@@ -46,29 +46,52 @@ def get(path: str):
     with urllib.request.urlopen(API + path, timeout=30) as r:
         d = json.load(r)
     if not d.get("success"):
-        raise RuntimeError(f"MEXC ответил ошибкой: {d}")
+        raise RuntimeError(f"MEXC ответил ошибкой на {path}: {d}")
     return d["data"]
 
 
-def hourly_closes(hours: int = 1300) -> list[float]:
+def contract(coin: str) -> str:
+    return coin + "_USDT"
+
+
+def max_leverages() -> dict[str, int]:
+    by = {c["symbol"]: c for c in get("/detail")}
+    return {coin: int(by[contract(coin)]["maxLeverage"]) for coin in COINS if contract(coin) in by}
+
+
+def tickers() -> dict[str, tuple[float, float]]:
+    """{монета: (последняя цена, справедливая цена)} одним запросом."""
+    out = {}
+    for t in get("/ticker"):
+        coin = t["symbol"].removesuffix("_USDT")
+        if coin in COINS:
+            last = float(t["lastPrice"])
+            out[coin] = (last, float(t.get("fairPrice") or last))
+    return out
+
+
+def hourly_closes(coin: str, hours: int = 1300) -> list[float]:
     """Цены закрытия по уже закрытым часовым свечам, старые первыми."""
     now = int(time.time())
-    end = now - now % 3600            # начало текущего (незакрытого) часа
+    end = now - now % 3600
     out: dict[int, float] = {}
     start = end - hours * 3600
     while start < end:
         chunk_end = min(start + 500 * 3600, end)
-        d = get(f"/kline/{SYMBOL}?interval=Min60&start={start}&end={chunk_end}")
-        for t, c in zip(d["time"], d["close"]):
+        d = get(f"/kline/{contract(coin)}?interval=Min60&start={start}&end={chunk_end}")
+        for t, c in zip(d.get("time", []), d.get("close", [])):
             if t + 3600 <= now:
                 out[t] = float(c)
         start = chunk_end
+        time.sleep(0.1)
     return [out[t] for t in sorted(out)]
 
 
-def minute_range(since: int) -> tuple[float, float]:
+def minute_range(coin: str, since: int) -> tuple[float, float] | None:
     """Максимум и минимум цены с момента since (по минутным свечам)."""
-    d = get(f"/kline/{SYMBOL}?interval=Min1&start={since - 60}&end={int(time.time())}")
+    d = get(f"/kline/{contract(coin)}?interval=Min1&start={since - 60}&end={int(time.time())}")
+    if not d.get("high"):
+        return None
     return max(map(float, d["high"])), min(map(float, d["low"]))
 
 
@@ -82,30 +105,36 @@ def ema(values, span):
 
 
 def signals(closes: list[float]) -> dict[str, int]:
-    """+1 лонг, −1 шорт. Та же логика, что в futures_backtest.py."""
-    sma = sum(closes[-50 * 24:]) / len(closes[-50 * 24:])
-    return {
-        "trend50": 1 if closes[-1] > sma else -1,
-        "ema24_96": 1 if ema(closes, 24) > ema(closes, 96) else -1,
-    }
+    """+1 лонг, −1 шорт, 0 — монета торгуется слишком недавно, чтобы посчитать сигнал."""
+    out = {}
+    if len(closes) >= NEED_HOURS["trend50"]:
+        sma = sum(closes[-NEED_HOURS["trend50"]:]) / NEED_HOURS["trend50"]
+        out["trend50"] = 1 if closes[-1] > sma else -1
+    else:
+        out["trend50"] = 0
+    if len(closes) >= NEED_HOURS["ema24_96"]:
+        out["ema24_96"] = 1 if ema(closes, 24) > ema(closes, 96) else -1
+    else:
+        out["ema24_96"] = 0
+    return out
 
 
 # ---------- счёт ----------
 
-def new_account(strategy: str, lev: int) -> dict:
-    return {"strategy": strategy, "lev": lev, "cash": START, "side": 0, "qty": 0.0, "entry": 0.0,
-            "dead": None, "trades": 0, "peak": START, "max_dd": 0.0, "funding_paid": 0.0}
+def new_account(coin: str, strategy: str, lev: int) -> dict:
+    return {"coin": coin, "strategy": strategy, "lev": lev, "cash": START, "side": 0, "qty": 0.0,
+            "entry": 0.0, "dead": None, "trades": 0, "peak": START, "max_dd": 0.0, "funding_paid": 0.0}
 
 
 def equity(a: dict, price: float) -> float:
     return a["cash"] + a["side"] * a["qty"] * (price - a["entry"])
 
 
-def check_liquidation(a: dict, worst_long: float, worst_short: float, when: str) -> bool:
-    """worst_long — минимум цены (опасен для лонга), worst_short — максимум (опасен для шорта)."""
+def check_liquidation(a: dict, low: float, high: float, when: str) -> bool:
+    """low опасен для лонга, high — для шорта."""
     if a["dead"] or not a["side"]:
         return False
-    worst = worst_long if a["side"] > 0 else worst_short
+    worst = low if a["side"] > 0 else high
     if equity(a, worst) <= MAINT * a["qty"] * worst:
         a.update(cash=0.0, side=0, qty=0.0, dead=when)
         return True
@@ -121,7 +150,7 @@ def apply_funding(a: dict, price: float, rate: float) -> None:
 
 
 def rebalance(a: dict, want: int, price: float) -> str | None:
-    """Переворачивает позицию под сигнал. Возвращает описание сделки или None."""
+    """Приводит позицию к сигналу. Возвращает описание сделки или None."""
     if a["dead"] or want == a["side"]:
         return None
     if a["side"]:
@@ -133,7 +162,7 @@ def rebalance(a: dict, want: int, price: float) -> str | None:
         a["side"], a["entry"] = want, price
         a["cash"] -= FEE * a["qty"] * price
         a["trades"] += 1
-    return "ЛОНГ" if want > 0 else "ШОРТ"
+    return {1: "ЛОНГ", -1: "ШОРТ", 0: "ЗАКРЫТ"}[want]
 
 
 def track_drawdown(a: dict, price: float) -> None:
@@ -145,13 +174,21 @@ def track_drawdown(a: dict, price: float) -> None:
 
 # ---------- состояние и журнал ----------
 
+def new_state() -> dict:
+    caps = max_leverages()
+    accounts = [new_account(c, s, l) for c in COINS if c in caps
+                for s in STRATEGIES for l in LEVERAGES if l <= caps[c]]
+    return {"accounts": accounts, "started": None, "start_price": {}, "last_check": None,
+            "last_hour": None, "funding": {}}
+
+
 def load_state() -> dict:
     if os.path.exists(STATE):
         with open(STATE) as f:
-            return json.load(f)
-    return {"accounts": [new_account(s, l) for s in STRATEGIES for l in LEVERAGES],
-            "started": None, "start_price": None, "last_check": None, "last_hour": None,
-            "next_settle": None, "funding_rate": 0.0}
+            st = json.load(f)
+        if st["accounts"] and "coin" in st["accounts"][0]:
+            return st
+    return new_state()  # старый формат (только BTC) или файла нет
 
 
 def save_state(st: dict) -> None:
@@ -171,18 +208,40 @@ def log(row: dict) -> None:
 
 
 def name(a: dict) -> str:
-    return f"{STRATEGIES[a['strategy']]} x{a['lev']}"
+    return f"{a['coin']} {STRATEGIES[a['strategy']]} x{a['lev']}"
 
 
-def table(st: dict, price: float) -> str:
-    hold = START * price / st["start_price"] if st["start_price"] else START
-    lines = [f"BTC {price:,.1f}  |  с {st['started']}  |  просто держать BTC: {hold:.2f} $",
-             f"{'счёт':22} {'капитал':>10} {'позиция':>8} {'просадка':>9} {'сделок':>7} {'фандинг':>8}"]
-    for a in sorted(st["accounts"], key=lambda a: -equity(a, price)):
-        pos = "—" if not a["side"] else ("лонг" if a["side"] > 0 else "шорт")
-        status = f"ЛИКВ. {a['dead'][5:16]}" if a["dead"] else f"{equity(a, price):10.2f}"
-        lines.append(f"{name(a):22} {status:>10} {pos:>8} {a['max_dd'] * 100:8.0f}% {a['trades']:7} "
-                     f"{-a['funding_paid'] + 0.0:+8.2f}")
+def table(st: dict, prices: dict[str, float], top: int = 15) -> str:
+    def eq(a):
+        return equity(a, prices.get(a["coin"], a["entry"]))
+
+    accs = st["accounts"]
+    alive = [a for a in accs if not a["dead"]]
+    lines = [f"Старт {st['started']} UTC. Счетов: {len(accs)}, живых: {len(alive)}, "
+             f"ликвидировано: {len(accs) - len(alive)}.",
+             "", f"Лучшие {top}:",
+             f"  {'счёт':30} {'капитал':>9} {'позиция':>7} {'просадка':>8} {'сделок':>6}"]
+    for a in sorted(accs, key=lambda a: -eq(a))[:top]:
+        pos = {0: "—", 1: "лонг", -1: "шорт"}[a["side"]]
+        lines.append(f"  {name(a):30} {eq(a):9.2f} {pos:>7} {a['max_dd'] * 100:7.0f}% {a['trades']:6}")
+
+    lines += ["", "По плечам (средний капитал всех счетов, включая ликвидированные):"]
+    for lev in LEVERAGES:
+        group = [a for a in accs if a["lev"] == lev]
+        if group:
+            dead = sum(1 for a in group if a["dead"])
+            lines.append(f"  x{lev:<3} {sum(map(eq, group)) / len(group):8.2f} $   "
+                         f"ликвидировано {dead} из {len(group)}")
+
+    lines += ["", "По монетам: цена сейчас, «просто держать» со 100 $, лучший счёт:"]
+    for coin in COINS:
+        group = [a for a in accs if a["coin"] == coin]
+        if not group or coin not in prices:
+            continue
+        p0 = st["start_price"].get(coin) or prices[coin]
+        best = max(group, key=eq)
+        lines.append(f"  {coin:9} {prices[coin]:<12.6g} держать {START * prices[coin] / p0:7.2f} $   "
+                     f"лучший: {STRATEGIES[best['strategy']]} x{best['lev']} {eq(best):.2f} $")
     return "\n".join(lines)
 
 
@@ -191,42 +250,57 @@ def table(st: dict, price: float) -> str:
 def step(st: dict) -> None:
     now = int(time.time())
     iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    ticker = get(f"/ticker?symbol={SYMBOL}")
-    price = float(ticker["lastPrice"])
-    fair = float(ticker.get("fairPrice") or price)
+    tick = tickers()
+    prices = {c: v[0] for c, v in tick.items()}
     if st["started"] is None:
-        st["started"], st["start_price"], st["last_check"] = iso[:16], price, now
+        st["started"], st["last_check"] = iso[:16].replace("T", " "), now
+        st["start_price"] = dict(prices)
 
-    # 1. ликвидации: худшая цена с прошлой проверки
-    hi, lo = minute_range(st["last_check"])
+    by_coin: dict[str, list] = {}
     for a in st["accounts"]:
-        if check_liquidation(a, min(lo, price), max(hi, price), iso):
-            log({"time": iso, "account": name(a), "event": "ЛИКВИДАЦИЯ", "price": price, "equity": 0})
-            print(f"{iso}  💥 {name(a)} ликвидирован")
+        by_coin.setdefault(a["coin"], []).append(a)
 
-    # 2. фандинг раз в 8 часов по ставке, объявленной перед расчётом
-    fr = get(f"/funding_rate/{SYMBOL}")
-    if st["next_settle"] and now * 1000 >= st["next_settle"]:
-        for a in st["accounts"]:
-            apply_funding(a, fair, st["funding_rate"])
-        log({"time": iso, "account": "все", "event": f"фандинг {st['funding_rate']:.4%}", "price": fair,
-             "equity": ""})
-    st["funding_rate"], st["next_settle"] = float(fr["fundingRate"]), int(fr["nextSettleTime"])
+    for coin, accs in by_coin.items():
+        if coin not in tick:
+            continue
+        price, fair = tick[coin]
+        # 1. ликвидации: худшая цена с прошлой проверки
+        rng = minute_range(coin, st["last_check"]) or (price, price)
+        for a in accs:
+            if check_liquidation(a, min(rng[1], price), max(rng[0], price), iso):
+                log({"time": iso, "account": name(a), "event": "ЛИКВИДАЦИЯ", "price": price, "equity": 0})
+                print(f"{iso}  💥 {name(a)} ликвидирован")
+        # 2. фандинг по ставке, объявленной перед расчётом
+        fr = get(f"/funding_rate/{contract(coin)}")
+        prev = st["funding"].get(coin)
+        if prev and now * 1000 >= prev["next"]:
+            for a in accs:
+                apply_funding(a, fair, prev["rate"])
+        st["funding"][coin] = {"rate": float(fr["fundingRate"]), "next": int(fr["nextSettleTime"])}
+        time.sleep(0.1)
 
-    # 3. новый час закрылся: пересчитываем сигналы и переворачиваем позиции
+    # 3. закрылся новый час: пересчитываем сигналы
     hour = now - now % 3600
     if st["last_hour"] != hour:
-        sig = signals(hourly_closes())
-        for a in st["accounts"]:
-            deal = rebalance(a, sig[a["strategy"]], price)
-            if deal:
-                log({"time": iso, "account": name(a), "event": deal, "price": price,
-                     "equity": round(equity(a, price), 2)})
+        for coin, accs in by_coin.items():
+            if coin not in prices:
+                continue
+            try:
+                sig = signals(hourly_closes(coin))
+            except Exception as e:  # одна монета не должна валить остальные
+                print(f"{coin}: не получил свечи ({e})")
+                continue
+            for a in accs:
+                deal = rebalance(a, sig[a["strategy"]], prices[coin])
+                if deal:
+                    log({"time": iso, "account": name(a), "event": deal, "price": prices[coin],
+                         "equity": round(equity(a, prices[coin]), 2)})
         st["last_hour"] = hour
-        print(table(st, price), "\n")
+        print(f"\n===== {iso} =====\n" + table(st, prices))
 
     for a in st["accounts"]:
-        track_drawdown(a, price)
+        if a["coin"] in prices:
+            track_drawdown(a, prices[a["coin"]])
     st["last_check"] = now
     save_state(st)
 
@@ -240,11 +314,11 @@ def main() -> None:
         return
     st = load_state()
     if "--table" in sys.argv:
-        print(table(st, float(get(f"/ticker?symbol={SYMBOL}")["lastPrice"])))
+        print(table(st, {c: v[0] for c, v in tickers().items()}))
         return
     if "--once" in sys.argv:
         return step(st)
-    print("Бумажные фьючерсы запущены. Остановить: Ctrl+C\n")
+    print(f"Бумажные фьючерсы: {len(st['accounts'])} счетов на {len(COINS)} монетах. Остановить: Ctrl+C")
     while True:
         try:
             step(st)
